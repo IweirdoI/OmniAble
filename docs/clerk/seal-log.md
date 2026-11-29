@@ -37,3 +37,4 @@
 - 20261128-214639 Linnea <2312809203@qq.com>: merge PR #78 (TASK-027 command palette) after #77: session rail and command palette coexist in main.js
 - 20261128-215654 Linnea <2312809203@qq.com>: accept TASK-024/018/027/046/047/049 after PR #73/#77/#78/#79/#80/#81/#82 merges; TASK-042 first-round backend recorded, second round pending
 - 20261130-000614 Linnea <2312809203@qq.com>: Preserve the TASK-029 and TASK-033 contributor review records after merging PR #85.
+- 20261130-000851 Linnea <2312809203@qq.com>: Preserve the exact TASK-030 contributor review record from PR #86.
