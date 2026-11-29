@@ -1,4 +1,13 @@
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { requestApi } from './ingestion.js'
+
+const cloudFields = {
+  product: '商品', quantity: '数量', unit_price_fen: '单价（元）', amount_fen: '金额（元）',
+}
+
+function cloudValue(field, value) {
+  return field.endsWith('_fen') ? value / 100 : value
+}
 
 export function parseOrderFields(content) {
   const read = pattern => {
@@ -61,6 +70,35 @@ export default {
       sourceFields.value,
     ))
     const statusId = 'order-verification-status'
+    const cloudEnabled = ref(false)
+    const cloudBusy = ref(false)
+    const cloudResult = ref(null)
+    const cloudError = ref('')
+
+    onMounted(async () => {
+      try {
+        const status = await requestApi('/agent/agentarts/status', {}, 5000)
+        cloudEnabled.value = status.enabled === true
+      } catch {
+        // The local exercise also runs without an API connection.
+      }
+    })
+
+    async function verifyInCloud() {
+      if (cloudBusy.value) return
+      cloudBusy.value = true
+      cloudResult.value = null
+      cloudError.value = ''
+      try {
+        cloudResult.value = await requestApi('/agent/agentarts/order-verification', {
+          method: 'POST', body: JSON.stringify({ case: 'discrepancy' }),
+        }, 20000)
+      } catch (error) {
+        cloudError.value = error.message
+      } finally {
+        cloudBusy.value = false
+      }
+    }
 
     function cancel() {
       cancelled.value = true
@@ -102,6 +140,7 @@ export default {
     return {
       quantity, amount, acceptedVersion, receipt, message, cancelled, initial,
       sourceFields, latestVersion, stale, errors, statusId, cancel, adoptLatest, submit,
+      cloudEnabled, cloudBusy, cloudResult, cloudError, cloudFields, cloudValue, verifyInCloud,
     }
   },
   template: `
@@ -145,6 +184,23 @@ export default {
             <button v-if="stale" type="button" class="project-button" @click="adoptLatest">采用最新来源并复核</button>
           </div>
         </form>
+      </div>
+      <div v-if="cloudEnabled" class="order-verification-result">
+        <button type="button" class="project-button" :disabled="cloudBusy" @click="verifyInCloud">
+          用 AgentArts 核验内置样例
+        </button>
+        <p v-if="cloudBusy" role="status">等待 AgentArts 返回核验结果…</p>
+        <p v-if="cloudError" class="order-verification-alert" role="alert">{{ cloudError }}</p>
+        <div v-if="cloudResult" role="status">
+          <p>AgentArts 核验 · {{ cloudResult.result.order_id }} · 来源 v{{ cloudResult.result.source_version }}</p>
+          <p>{{ ({needs_review: '发现差异，等待复核', matched: '字段一致', missing_source: '缺少来源', stale_source: '来源需重新核对'})[cloudResult.result.status] }}</p>
+          <ul v-if="cloudResult.result.differences.length">
+            <li v-for="item in cloudResult.result.differences" :key="item.field">
+              {{ cloudFields[item.field] }} {{ cloudValue(item.field, item.before) }} → {{ cloudValue(item.field, item.after) }}
+            </li>
+          </ul>
+          <p>运行 ID {{ cloudResult.result.run_id }}</p>
+        </div>
       </div>
     </section>
   `,

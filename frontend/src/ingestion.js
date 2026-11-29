@@ -98,6 +98,7 @@ export async function requestApi(path, options = {}, timeout = 180000) {
       let detail
       try { detail = (await response.json()).detail } catch {}
       if (Array.isArray(detail)) detail = detail.map(item => item.msg).join('；')
+      else if (detail && typeof detail.message === 'string') detail = detail.message
       throw new Error(typeof detail === 'string' ? detail : `请求失败（${response.status}）`)
     }
     return await response.json()

@@ -1,0 +1,4 @@
+agentarts-sdk==0.1.11
+langgraph==1.2.11
+pydantic==2.13.5
+httpx==0.28.1

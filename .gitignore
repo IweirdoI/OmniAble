@@ -40,6 +40,8 @@ logs/
 !.gitkeep
 !docs/evidence/**/*.json
 !plugins/**/*.json
+!frontend/src/order-practice-sample.json
+.agentarts_config.yaml
 tmp/
 .pytest-tmp-*/
 frontend/test-results/
