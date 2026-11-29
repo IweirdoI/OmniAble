@@ -1,4 +1,4 @@
-"""Read-only CLI for the TASK-032 static Python code graph."""
+"""Read-only CLI for the TASK-032 static code graph and TASK-033 explanations."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.code_graph import CodeGraphSession
+from src.code_graph import CodeGraphSession, collect_issues, explain_node
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -20,6 +20,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", default=None, help="optional JSON output path")
     parser.add_argument("--max-files", type=int, default=5000)
     parser.add_argument("--refresh", action="store_true", help="build twice and report changed edges")
+    parser.add_argument("--issues", action="store_true", help="list cross-file issues with line anchors")
+    parser.add_argument("--explain", default=None, help="explain one node id with sourced facts")
     args = parser.parse_args(argv)
 
     session = CodeGraphSession(args.root, max_files=args.max_files)
@@ -27,8 +29,20 @@ def main(argv: list[str] | None = None) -> int:
     if output is not None and output.is_relative_to(session.root):
         parser.error("--out must be outside the directory passed to --root")
     graph = session.build()
-    payload: dict = graph.as_dict()
-    if args.refresh:
+
+    if args.explain:
+        try:
+            payload: dict = explain_node(graph, args.explain)
+        except ValueError as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+            return 2
+        payload["freshness"]["nodeId"] = args.explain
+    elif args.issues:
+        payload = {"ok": True, **collect_issues(graph)}
+    else:
+        payload = graph.as_dict()
+
+    if args.refresh and not (args.explain or args.issues):
         refresh = session.refresh()
         payload["refresh"] = {
             "changed_files": list(refresh.changed_files),
@@ -45,4 +59,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     raise SystemExit(main())

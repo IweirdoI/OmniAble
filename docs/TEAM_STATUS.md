@@ -38,7 +38,7 @@
 | TASK-030 | [P1] 按模板批量录入并核对每行提交结果 | 待开始 |  | https://github.com/IweirdoI/mokoa-windows/issues/38 | 20261122-204503 |
 | TASK-031 | [P1] 实现本地定时任务与错过执行的处理 | 待审查 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/39 | 20261127-213533 |
 | TASK-032 | [P2] 实现只读代码解析插件与可追溯依赖图 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/40 | 20261126-230916 |
-| TASK-033 | [P2] 把 AI 代码解释与依赖图联动到源码 | 待开始 |  | https://github.com/IweirdoI/mokoa-windows/issues/41 | 20261122-204511 |
+| TASK-033 | [P2] 把 AI 代码解释与依赖图联动到源码 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/41 | 20261129-232058 |
 | TASK-034 | [P1] 划清流程和插件数据与长期记忆的保留边界 | 已完成 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/42 | 20261125-091133 |
 | TASK-035 | [P1] 验收断网桌面与无障碍端到端使用场景 | 进行中 | Linnea | https://github.com/IweirdoI/mokoa-windows/issues/43 | 20261129-220845 |
 | TASK-036 | [P2] 将录制和回放扩展到获准的 Windows 应用 | 待开始 |  | https://github.com/IweirdoI/mokoa-windows/issues/44 | 20261122-204519 |
