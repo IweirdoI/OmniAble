@@ -142,7 +142,7 @@ const missingSlotsFor = (template, values) => {
   return [...new Set(missing)]
 }
 
-export function createBatchReplay({ template, rows, form, now = () => Date.now() } = {}) {
+export function createBatchReplay({ template, rows, form, now = () => Date.now(), savedState = null } = {}) {
   const check = validateBatchTemplate(template)
   if (!check.ok) throw new Error(check.message)
   if (!Array.isArray(rows) || !rows.length) throw new Error('批量回放需要至少一行数据。')
@@ -155,6 +155,10 @@ export function createBatchReplay({ template, rows, form, now = () => Date.now()
     reason: null,
     attempts: 0,
     submittedAt: null,
+    // 步骤级账本：记录每步已发生的事实（ok/submitted/result_unknown/failed），
+    // 重试从断点续跑；已提交动作永不重复执行。
+    stepLedger: [],
+    committedSubmissions: 0,
   }]))
   const order = rows.map(row => row.rowId)
   const events = []
@@ -164,6 +168,31 @@ export function createBatchReplay({ template, rows, form, now = () => Date.now()
   let awaitingReview = null
   let cursor = 0
 
+  // 跨重启恢复块：定义见下方 helpers 之后（依赖 rowState/log）。
+  const applySavedState = (saved) => {
+    for (const item of saved.rows) {
+      const row = state.get(item.rowId)
+      if (!row) continue
+      row.values = { ...(item.values || {}) }
+      row.attempts = item.attempts || 0
+      row.submittedAt = item.submittedAt || null
+      row.stepLedger = Array.isArray(item.stepLedger) ? item.stepLedger.map(entry => ({ ...entry })) : []
+      row.committedSubmissions = item.committedSubmissions || 0
+      row.reason = item.reason || null
+      if (item.state === ROW_STATE.RUNNING) {
+        // 保存时正在执行的行：结果未知，转待核对，不冒充成功也不盲目重跑。
+        row.state = ROW_STATE.NEEDS_REVIEW
+        row.reason = { code: 'interrupted_restart', message: '服务重启时该行正在执行；结果未知，等待人工核对，不会自动重跑。' }
+      } else {
+        row.state = item.state
+      }
+    }
+    cursor = Number.isInteger(saved.cursor) ? saved.cursor : 0
+    const stillWaiting = order.find(rowId => rowState(rowId).state === ROW_STATE.NEEDS_REVIEW && !rowState(rowId).resolvedDecision)
+    if (stillWaiting) awaitingReview = stillWaiting
+    log('batch_restored', `${saved.rows.length} 行状态已恢复`)
+  }
+
   const log = (kind, detail) => events.push({ kind, detail, at: now() })
   const rowState = rowId => state.get(rowId)
   const counts = () => {
@@ -172,7 +201,14 @@ export function createBatchReplay({ template, rows, form, now = () => Date.now()
     return result
   }
 
-  // 单行执行：从模板步骤走一遍，行内失败不拖垮整批。
+  // 跨重启恢复：按导出的状态原样重建；保存时处于 running 的行视为
+  // 中断——转待核对（结果未知），不冒充成功也不盲目重跑（TASK-022 语义）。
+  if (savedState && Array.isArray(savedState.rows)) {
+    applySavedState(savedState)
+  }
+
+  // 单行执行：从步骤账本断点续跑，行内失败不拖垮整批。
+  // 已提交的动作步骤永不重复执行；提交之后再失败 → 整行结果未知（转待核对）。
   function executeRow(rowId) {
     const row = rowState(rowId)
     row.state = ROW_STATE.RUNNING
@@ -183,31 +219,52 @@ export function createBatchReplay({ template, rows, form, now = () => Date.now()
       row.reason = { code: 'missing_slot', message: `缺少必填槽位取值：${missing.join('、')}。` }
       return { ok: true, rowId, state: row.state, reason: row.reason }
     }
+    const settled = new Set(
+      row.stepLedger.filter(item => item.status !== 'failed').map(item => item.stepId),
+    )
+    // 每步只保留当前状态：重试覆盖原 failed 记录，账本不含历史重复项。
+    const record = (stepId, status, detail = '') => {
+      row.stepLedger = row.stepLedger.filter(item => item.stepId !== stepId)
+      row.stepLedger.push({ stepId, status, detail, at: now() })
+    }
+    const failRow = (code, message) => {
+      // 提交已发生而后续步骤失败：整行结果未知，转人工核对，绝不盲目重试。
+      if (row.committedSubmissions > 0) {
+        row.state = ROW_STATE.NEEDS_REVIEW
+        row.reason = { code: 'submitted_then_failed', message: `已提交 ${row.committedSubmissions} 次动作后出现失败（${code}）；结果未知，等待人工核对。` }
+        awaitingReview = rowId
+        return { ok: true, rowId, state: row.state, reason: row.reason, batchStopped: true }
+      }
+      row.state = ROW_STATE.FAILED
+      row.reason = { code, message }
+      return { ok: true, rowId, state: row.state, reason: row.reason }
+    }
     for (let index = 0; index < template.steps.length; index += 1) {
       const step = template.steps[index]
+      if (settled.has(step.stepId)) continue
       if (step.kind === 'field') {
         const value = step.slot != null ? row.values[step.slot] : step.value
         if (!form.focus(step.controlKey).ok) {
-          row.state = ROW_STATE.FAILED
-          row.reason = { code: 'focus_drift', message: `第 ${index + 1} 步无法定位控件 ${step.controlKey}。` }
-          return { ok: true, rowId, state: row.state, reason: row.reason }
+          record(step.stepId, 'failed', 'focus_drift')
+          return failRow('focus_drift', `第 ${index + 1} 步无法定位控件 ${step.controlKey}。`)
         }
         const filled = form.fill(step.controlKey, value)
         if (!filled.ok) {
-          row.state = ROW_STATE.FAILED
-          row.reason = { code: filled.reason, message: filled.message || `第 ${index + 1} 步填写 ${step.controlKey} 失败。` }
-          return { ok: true, rowId, state: row.state, reason: row.reason }
+          record(step.stepId, 'failed', filled.reason)
+          return failRow(filled.reason, filled.message || `第 ${index + 1} 步填写 ${step.controlKey} 失败。`)
         }
+        record(step.stepId, 'ok')
       } else if (step.kind === 'action') {
         const executed = form.execute(step.actionId)
         if (!executed.ok) {
-          row.state = ROW_STATE.FAILED
-          row.reason = { code: 'action_failed', message: `动作 ${step.actionId} 执行失败（${executed.reason}）。` }
-          return { ok: true, rowId, state: row.state, reason: row.reason }
+          record(step.stepId, 'failed', executed.reason)
+          return failRow('action_failed', `动作 ${step.actionId} 执行失败（${executed.reason}）。`)
         }
+        // 动作一旦执行即产生外部副作用：记入已提交账本。
+        row.committedSubmissions += 1
         row.submittedAt = now()
+        record(step.stepId, executed.external && executed.resultUnknown ? 'result_unknown' : 'submitted')
         if (executed.external && executed.resultUnknown) {
-          // 外部系统受理但回执未到：结果未知，不冒充成功/失败。
           row.state = ROW_STATE.NEEDS_REVIEW
           row.reason = { code: 'external_result_unknown', message: '外部系统已受理但回执未到；结果未知，等待人工核对。' }
           awaitingReview = rowId
@@ -376,17 +433,48 @@ export function createBatchReplay({ template, rows, form, now = () => Date.now()
       return { ok: true, values: { ...row.values }, message: `行 ${rowId} 输入已更新；可重试。` }
     },
 
-    retryRow(rowId) {
+    retryRow(rowId, { reconfirmed = false, actor } = {}) {
       const row = rowState(rowId)
       if (!row) return fail('unknown_row', `没有行 ${rowId}。`)
+      if (row.state === ROW_STATE.SUCCESS) {
+        return fail('not_retryable', '成功行不重复提交，也无法重试。')
+      }
+      if (row.committedSubmissions > 0) {
+        return fail('review_required', `行 ${rowId} 已有 ${row.committedSubmissions} 次已提交动作；请先经人工核对，不能直接重试。`)
+      }
       if (row.state !== ROW_STATE.FAILED) {
         return fail('not_retryable', `行 ${rowId} 状态为 ${row.state}，只有失败行可重试。`)
+      }
+      // 重试前重新核对授权与参数：调用方必须显式确认本轮重试已获授权。
+      if (!reconfirmed) {
+        return fail('reauthorization_required', '重试前需重新核对授权与参数；请携带 reconfirmed: true 再次发起。')
       }
       row.state = ROW_STATE.PENDING
       row.reason = null
       const index = order.indexOf(rowId)
       if (index < cursor) cursor = index
-      return { ok: true, rowId, message: `行 ${rowId} 已重新排队（第 ${row.attempts + 1} 次执行）；成功行不受影响。` }
+      log('row_retried', `${rowId} by ${actor?.name || 'staff'} (reconfirmed)`)
+      return { ok: true, rowId, message: `行 ${rowId} 已重新排队（第 ${row.attempts + 1} 次执行）；已完成的步骤与成功行不受影响。` }
+    },
+
+    // 跨重启恢复的导出：行状态、步骤账本与游标原样带走。
+    exportState() {
+      return {
+        rows: order.map(rowId => {
+          const item = rowState(rowId)
+          return {
+            rowId: item.rowId,
+            state: item.state,
+            values: { ...item.values },
+            reason: item.reason,
+            attempts: item.attempts,
+            submittedAt: item.submittedAt,
+            stepLedger: item.stepLedger.map(entry => ({ ...entry })),
+            committedSubmissions: item.committedSubmissions,
+          }
+        }),
+        cursor,
+      }
     },
 
     snapshot() {
@@ -404,6 +492,8 @@ export function createBatchReplay({ template, rows, form, now = () => Date.now()
             reason: item.reason,
             attempts: item.attempts,
             values: { ...item.values },
+            stepLedger: item.stepLedger.map(entry => ({ ...entry })),
+            committedSubmissions: item.committedSubmissions,
           }
         }),
         events: [...events],

@@ -198,7 +198,7 @@ test('cancel leaves finished rows intact and stops the rest', () => {
   assert.equal(batch.updateRowValues('r05', { quantity: '1' }).error, 'cancelled_row')
 })
 
-test('failed rows can be corrected and retried without touching successful rows', () => {
+test('failed rows can be corrected and retried with fresh authorization', () => {
   const { batch } = makeBatch()
   batch.confirmBatch(staff)
   batch.runNext() // r01
@@ -209,13 +209,110 @@ test('failed rows can be corrected and retried without touching successful rows'
 
   assert.equal(batch.updateRowValues('r01', { quantity: '5' }).error, 'already_success')
   assert.equal(batch.retryRow('r01').error, 'not_retryable')
-
-  assert.ok(batch.updateRowValues('r04', { quantity: '9' }).ok)
-  assert.ok(batch.retryRow('r04').ok)
+  // 重试前需重新核对授权与参数；未携带重授权标志直接拒绝。
+  assert.equal(batch.updateRowValues('r04', { quantity: '9' }).ok, true)
+  assert.equal(batch.retryRow('r04').error, 'reauthorization_required')
+  assert.ok(batch.retryRow('r04', { reconfirmed: true, actor: staff }).ok)
   const result = batch.runNext()
   assert.equal(result.rowId, 'r04')
   assert.equal(result.state, ROW_STATE.SUCCESS)
   assert.equal(batch.snapshot().rows.find(row => row.rowId === 'r04').attempts, 2)
+})
+
+test('failure after a committed submission turns the row into review, never a blind retry', () => {
+  const midTemplate = {
+    ...template,
+    name: '先提交后补录',
+    steps: [
+      { stepId: 's1', kind: 'field', controlKey: 'stock-order.product', fieldType: 'text', slot: 'productName', value: null, preconditions: [] },
+      { stepId: 's2', kind: 'action', actionId: 'submit_form', preconditions: [] },
+      { stepId: 's3', kind: 'field', controlKey: 'stock-order.quantity', fieldType: 'number', slot: 'quantity', value: null, preconditions: [] },
+    ],
+  }
+  const parsed = parseCsvRows('productName,quantity\n正常商品A,-1\n')
+  const batch = createBatchReplay({ template: midTemplate, rows: parsed.rows, form: makeForm() })
+  batch.confirmBatch(staff)
+
+  const result = batch.runNext()
+  assert.equal(result.state, ROW_STATE.NEEDS_REVIEW)
+  assert.equal(result.reason.code, 'submitted_then_failed')
+  const row = batch.snapshot().rows.find(item => item.rowId === 'r01')
+  assert.equal(row.committedSubmissions, 1)
+  assert.equal(row.stepLedger.filter(item => item.status === 'submitted').length, 1)
+
+  // 已提交的行禁止直接重试；只能走人工核对。
+  assert.equal(batch.retryRow('r01', { reconfirmed: true }).error, 'review_required')
+  assert.equal(batch.runNext().error, 'awaiting_review')
+
+  const resolved = batch.resolveReview(staff, 'r01', { decision: 'confirmed' })
+  assert.equal(resolved.state, ROW_STATE.SUCCESS)
+})
+
+test('retry resumes from the step ledger instead of re-running committed steps', () => {
+  const parsed = parseCsvRows('productName,quantity\n收纳盒D,-1\n')
+  const batch = createBatchReplay({ template, rows: parsed.rows, form: makeForm() })
+  batch.confirmBatch(staff)
+  const first = batch.runNext()
+  assert.equal(first.state, ROW_STATE.FAILED) // s2 填 -1 被拒；提交动作未到达
+  const row = batch.snapshot().rows.find(item => item.rowId === 'r01')
+  assert.deepEqual(row.stepLedger.map(item => [item.stepId, item.status]), [['s1', 'ok'], ['s2', 'failed']])
+  assert.equal(row.committedSubmissions, 0)
+
+  assert.ok(batch.updateRowValues('r01', { quantity: '7' }).ok)
+  assert.ok(batch.retryRow('r01', { reconfirmed: true }).ok)
+  const second = batch.runNext()
+  assert.equal(second.state, ROW_STATE.SUCCESS)
+  // 账本里 s1 仍只有一条 ok 记录：断点续跑没有重复执行已成功步骤。
+  const ledger = batch.snapshot().rows.find(item => item.rowId === 'r01').stepLedger
+  assert.equal(ledger.filter(item => item.stepId === 's1').length, 1)
+  assert.deepEqual(ledger.map(item => [item.stepId, item.status]),
+    [['s1', 'ok'], ['s2', 'ok'], ['s3', 'submitted']])
+})
+
+test('export and restore rebuild the exact batch state across restarts', () => {
+  const { batch } = makeBatch()
+  batch.confirmBatch(staff)
+  batch.runNext() // r01 success
+  batch.runNext() // r02 success
+  batch.runNext() // r03 success
+  batch.runNext() // r04 failed
+  const exported = batch.exportState()
+  assert.equal(exported.rows.find(row => row.rowId === 'r01').state, ROW_STATE.SUCCESS)
+  assert.equal(exported.rows.find(row => row.rowId === 'r04').state, ROW_STATE.FAILED)
+
+  // 新引擎实例 + 新表单（模拟服务重启）：状态原样恢复，不把任何行重置为待执行。
+  const restored = createBatchReplay({
+    template, rows: exported.rows.map(row => ({ rowId: row.rowId, values: row.values })),
+    form: makeForm(), savedState: exported,
+  })
+  const rows = restored.snapshot().rows
+  assert.equal(rows.find(row => row.rowId === 'r01').state, ROW_STATE.SUCCESS)
+  assert.equal(rows.find(row => row.rowId === 'r04').state, ROW_STATE.FAILED)
+  assert.equal(rows.find(row => row.rowId === 'r05').state, ROW_STATE.PENDING)
+  assert.equal(rows.find(row => row.rowId === 'r01').stepLedger.length, 3)
+
+  // 恢复后批次回到"未确认"：重启后重新核对授权才继续执行（更安全）。
+  assert.equal(restored.runNext().error, 'not_confirmed')
+  assert.ok(restored.confirmBatch(staff).ok)
+  // 恢复后继续执行：成功行不重跑，从 r05 继续，r07 外部未知停批。
+  const run = restored.runAll()
+  assert.ok(run.ok)
+  assert.equal(run.executed.map(item => item.rowId).join(','), 'r05,r06,r07') // r07 外部未知停批
+  assert.equal(restored.snapshot().rows.find(row => row.rowId === 'r01').attempts, 1)
+
+  // 保存时处于 running 的行恢复为待核对（结果未知），不冒充成功。
+  const running = {
+    rows: exported.rows.map(row => ({ ...row, state: row.rowId === 'r05' ? ROW_STATE.RUNNING : row.state })),
+    cursor: exported.cursor,
+  }
+  const restoredRunning = createBatchReplay({
+    template, rows: exported.rows.map(row => ({ rowId: row.rowId, values: row.values })),
+    form: makeForm(), savedState: running,
+  })
+  const runningRows = restoredRunning.snapshot().rows
+  assert.equal(runningRows.find(row => row.rowId === 'r05').state, ROW_STATE.NEEDS_REVIEW)
+  assert.equal(runningRows.find(row => row.rowId === 'r05').reason.code, 'interrupted_restart')
+  assert.equal(runningRows.find(row => row.rowId === 'r01').state, ROW_STATE.SUCCESS)
 })
 
 test('rows missing required slots fail per-row and surface in precheck', () => {
