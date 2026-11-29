@@ -15,7 +15,8 @@ python -m venv .work/agentarts-venv
 
 ## 账号到位后
 
-1. 在目标华为云账号的 AgentArts 控制台核对区域、Runtime/SWR 权限、知识库、工具、评估能力及配额，按实际账号试算。向组织方核实 LangGraph + Runtime 的参赛口径，记录答复日期及来源。只读核对可以先于资源申请。
+1. 从 [AgentArts 产品页](https://www.huaweicloud.com/product/agentarts.html?utm_source=zgcompetition) 的 Runtime 入口进入 [西南贵阳一控制台](https://console.huaweicloud.com/agentarts/?region=cn-southwest-2)。在「资源与订阅」读目标账号的开通状态与剩余额度，再查「授权管理」中的云服务及模型授权，以及知识库、工具和评估入口。体验版开通会同步启用 CU 按需计费，额度与费用按实际账号核对。[成长地图](https://support.huaweicloud.com/agentarts/index.html) · [服务开通与套餐说明](https://support.huaweicloud.com/qs-agentarts/agentarts_04_0000.html)
+   现有 LangGraph 容器对应官方的「托管运行时」路径。赛事口径由组织方另行确认，记录答复日期及来源。[选择开发路径](https://support.huaweicloud.com/qs-agentarts/agentarts_04_0002.html)
 2. 在 Ubuntu ARM64 的 Docker 环境从仓库根目录构建，记录 Git SHA、SDK 版本和镜像架构。镜像构建上下文只包含 Runtime 源码、依赖清单和虚构订单样例。需要单独授权时先确认 SWR 和 Runtime 的实际费用及资源范围。遵循华为云的 [镜像与入站协议](https://support.huaweicloud.com/highcode-agentarts/agentarts_10_070.html) 和 [控制台部署步骤](https://support.huaweicloud.com/bestpractice-agentarts/agentarts_06_0066.html)。
 
    ```bash
@@ -44,3 +45,4 @@ python -m venv .work/agentarts-venv
 - Windows / Python 3.12 的独立环境安装官方 SDK 0.1.11，`pip check` 通过。真实 SDK ASGI 应用的 `/ping` 返回 200，`/invocations` 四条固定订单样例通过。
 - Windows 主项目后端全量 1062 项通过、6 项环境跳过，之后复跑适配测试 12 项通过。前端 79 项通过，Vite 生产构建通过。
 - 当前机器缺少 Docker 命令，ARM64 镜像尚未构建。目标华为云凭据及 Runtime 地址未配置，账号权限、配额、MaaS、控制台部署和云端调用等仍待验证。
+- 用户已登录华为云。浏览器标签已导航至西南贵阳一 AgentArts 总览，控制工具读取页面时超时。具体套餐、剩余额度和依赖授权尚未取得账号证据。
