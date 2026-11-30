@@ -7,6 +7,7 @@
 // 纯逻辑、无 vue 依赖、不接 UI；真实批量回放落运行记录（TASK-022），契约见 docs/BATCH_REPLAY.md。
 
 export const TEMPLATE_FORMAT = 'mokoa.flow-template'
+export const STATE_FORMAT = 'mokoa.batch-replay-state/v1'
 
 export const ROW_STATE = {
   PENDING: 'pending',
@@ -18,6 +19,7 @@ export const ROW_STATE = {
 }
 
 const fail = (error, message) => ({ ok: false, error, message })
+const safeObject = value => value && typeof value === 'object' && !Array.isArray(value) ? value : null
 
 // 模板最小校验：mokoa.flow-template/v1 契约（完整格式见 docs/FLOW_TEMPLATE.md，PR #84）。
 // PR #84 合入后可与其 validateTemplate 整理为单一来源。
@@ -142,7 +144,10 @@ const missingSlotsFor = (template, values) => {
   return [...new Set(missing)]
 }
 
-export function createBatchReplay({ template, rows, form, now = () => Date.now(), savedState = null } = {}) {
+export function createBatchReplay({
+  template, rows, form, now = () => Date.now(), savedState = null,
+  storage = null, storageKey = null,
+} = {}) {
   const check = validateBatchTemplate(template)
   if (!check.ok) throw new Error(check.message)
   if (!Array.isArray(rows) || !rows.length) throw new Error('批量回放需要至少一行数据。')
@@ -162,6 +167,9 @@ export function createBatchReplay({ template, rows, form, now = () => Date.now()
   }]))
   const order = rows.map(row => row.rowId)
   const events = []
+  const durableStorage = storage || (
+    storageKey && typeof globalThis !== 'undefined' ? globalThis.localStorage : null
+  )
   let confirmed = false
   let paused = false
   let cancelled = false
@@ -201,10 +209,24 @@ export function createBatchReplay({ template, rows, form, now = () => Date.now()
     return result
   }
 
+  const readStoredState = () => {
+    if (!durableStorage || !storageKey) return null
+    try {
+      const raw = durableStorage.getItem(storageKey)
+      if (!raw) return null
+      const parsed = JSON.parse(raw)
+      if (!safeObject(parsed)) return null
+      return parsed.schema === STATE_FORMAT && safeObject(parsed.state) ? parsed.state : parsed
+    } catch {
+      return null
+    }
+  }
+
   // 跨重启恢复：按导出的状态原样重建；保存时处于 running 的行视为
   // 中断——转待核对（结果未知），不冒充成功也不盲目重跑（TASK-022 语义）。
-  if (savedState && Array.isArray(savedState.rows)) {
-    applySavedState(savedState)
+  const restoredState = savedState || readStoredState()
+  if (restoredState && Array.isArray(restoredState.rows)) {
+    applySavedState(restoredState)
   }
 
   // 单行执行：从步骤账本断点续跑，行内失败不拖垮整批。
@@ -306,6 +328,33 @@ export function createBatchReplay({ template, rows, form, now = () => Date.now()
     }
   }
 
+  const serializeState = () => ({
+    rows: order.map(rowId => {
+      const item = rowState(rowId)
+      return {
+        rowId: item.rowId,
+        state: item.state,
+        values: { ...item.values },
+        reason: item.reason,
+        attempts: item.attempts,
+        submittedAt: item.submittedAt,
+        stepLedger: item.stepLedger.map(entry => ({ ...entry })),
+        committedSubmissions: item.committedSubmissions,
+      }
+    }),
+    cursor,
+  })
+
+  const persistState = () => {
+    if (!durableStorage || !storageKey) return
+    try {
+      durableStorage.setItem(storageKey, JSON.stringify({ schema: STATE_FORMAT, state: serializeState() }))
+    } catch {
+      // A full/unavailable storage must not hide the in-memory state or
+      // pretend that a retry is safe. The caller still gets the live snapshot.
+    }
+  }
+
   return {
     // 预检：表单版本兼容 + 每行必填槽位检查，执行前把问题摆到桌面上。
     precheck,
@@ -339,6 +388,7 @@ export function createBatchReplay({ template, rows, form, now = () => Date.now()
       }
       confirmed = true
       log('batch_confirmed', `${actor?.name || 'local_user'} 确认 ${report.totalRows} 行`)
+      persistState()
       return { ok: true, totalRows: report.totalRows, message: `已确认本批：${report.totalRows} 行；可开始逐行执行。` }
     },
 
@@ -355,6 +405,7 @@ export function createBatchReplay({ template, rows, form, now = () => Date.now()
       const result = executeRow(rowId)
       cursor += 1
       if (result.batchStopped) log('batch_stopped_for_review', rowId)
+      persistState()
       return result
     },
 
@@ -375,6 +426,7 @@ export function createBatchReplay({ template, rows, form, now = () => Date.now()
       if (cancelled) return fail('cancelled', '本批已取消。')
       paused = true
       log('batch_paused', actor?.name || 'staff')
+      persistState()
       return { ok: true, message: '本批已暂停；已完成行不会重跑，恢复后从未完成行继续。' }
     },
 
@@ -382,6 +434,7 @@ export function createBatchReplay({ template, rows, form, now = () => Date.now()
       if (!paused) return fail('not_paused', '本批不在暂停中。')
       paused = false
       log('batch_resumed', actor?.name || 'staff')
+      persistState()
       return { ok: true, message: '本批已恢复；从未完成行继续，成功行不重复提交。' }
     },
 
@@ -393,6 +446,7 @@ export function createBatchReplay({ template, rows, form, now = () => Date.now()
         if (item.state === ROW_STATE.PENDING) item.state = ROW_STATE.CANCELLED
       }
       log('batch_cancelled', reason || actor?.name || 'staff')
+      persistState()
       return { ok: true, counts: counts(), message: '本批已取消；剩余行标记为已取消，已完成行保留记录。' }
     },
 
@@ -419,6 +473,7 @@ export function createBatchReplay({ template, rows, form, now = () => Date.now()
       }
       awaitingReview = null
       log('review_resolved', `${rowId} -> ${decision}`)
+      persistState()
       return { ok: true, rowId, state: row.state, message: `行 ${rowId} 核对完成（${decision}）；可继续执行剩余行。` }
     },
 
@@ -430,6 +485,7 @@ export function createBatchReplay({ template, rows, form, now = () => Date.now()
       if (row.state === ROW_STATE.NEEDS_REVIEW) return fail('awaiting_review', '待核对行先经人工核对，再决定后续。')
       if (row.state === ROW_STATE.CANCELLED) return fail('cancelled_row', '已取消行不再执行。')
       row.values = { ...row.values, ...(values || {}) }
+      persistState()
       return { ok: true, values: { ...row.values }, message: `行 ${rowId} 输入已更新；可重试。` }
     },
 
@@ -454,28 +510,12 @@ export function createBatchReplay({ template, rows, form, now = () => Date.now()
       const index = order.indexOf(rowId)
       if (index < cursor) cursor = index
       log('row_retried', `${rowId} by ${actor?.name || 'staff'} (reconfirmed)`)
+      persistState()
       return { ok: true, rowId, message: `行 ${rowId} 已重新排队（第 ${row.attempts + 1} 次执行）；已完成的步骤与成功行不受影响。` }
     },
 
     // 跨重启恢复的导出：行状态、步骤账本与游标原样带走。
-    exportState() {
-      return {
-        rows: order.map(rowId => {
-          const item = rowState(rowId)
-          return {
-            rowId: item.rowId,
-            state: item.state,
-            values: { ...item.values },
-            reason: item.reason,
-            attempts: item.attempts,
-            submittedAt: item.submittedAt,
-            stepLedger: item.stepLedger.map(entry => ({ ...entry })),
-            committedSubmissions: item.committedSubmissions,
-          }
-        }),
-        cursor,
-      }
-    },
+    exportState: serializeState,
 
     snapshot() {
       return {

@@ -343,3 +343,72 @@ test('form version incompatibility blocks confirmation and execution', () => {
   assert.equal(batch.runNext().error, 'not_confirmed')
   assert.equal(batch.snapshot().counts.pending, 10)
 })
+
+function memoryStorage() {
+  const values = new Map()
+  return {
+    getItem: key => values.has(key) ? values.get(key) : null,
+    setItem: (key, value) => values.set(key, String(value)),
+  }
+}
+
+test('storage restores committed steps and never resubmits after a later failure', () => {
+  const midTemplate = {
+    ...template,
+    steps: [
+      { stepId: 's1', kind: 'field', controlKey: 'stock-order.product', fieldType: 'text', slot: 'productName', value: null, preconditions: [] },
+      { stepId: 's2', kind: 'action', actionId: 'submit_form', preconditions: [] },
+      { stepId: 's3', kind: 'field', controlKey: 'stock-order.quantity', fieldType: 'number', slot: 'quantity', value: null, preconditions: [] },
+    ],
+  }
+  const parsed = parseCsvRows('productName,quantity\n正常商品A,-1\n')
+  const storage = memoryStorage()
+  const firstForm = makeForm()
+  const batch = createBatchReplay({
+    template: midTemplate, rows: parsed.rows, form: firstForm,
+    storage, storageKey: 'batch-state',
+  })
+  batch.confirmBatch(staff)
+  assert.equal(batch.runNext().reason.code, 'submitted_then_failed')
+  assert.equal(firstForm.submittedCount, 1)
+
+  // A fresh engine, as after a restart, must load the persisted row and the
+  // committed action. It must not reset the row to pending or submit again.
+  const restoredForm = makeForm()
+  const restored = createBatchReplay({
+    template: midTemplate, rows: parsed.rows, form: restoredForm,
+    storage, storageKey: 'batch-state',
+  })
+  assert.equal(restored.snapshot().rows[0].state, ROW_STATE.NEEDS_REVIEW)
+  assert.equal(restored.snapshot().rows[0].committedSubmissions, 1)
+  assert.equal(restored.runNext().error, 'not_confirmed')
+  assert.ok(restored.confirmBatch(staff).ok)
+  assert.equal(restored.runNext().error, 'awaiting_review')
+  assert.equal(restoredForm.submittedCount, 0)
+  assert.equal(restored.retryRow('r01', { reconfirmed: true }).error, 'review_required')
+})
+
+test('successful rows stay successful across a storage-backed new engine', () => {
+  const parsed = parseCsvRows(CSV)
+  const storage = memoryStorage()
+  const firstForm = makeForm()
+  const session = createBatchReplay({
+    template, rows: parsed.rows, form: firstForm,
+    storage, storageKey: 'success-state',
+  })
+  session.confirmBatch(staff)
+  session.runNext()
+  assert.equal(session.snapshot().rows[0].state, ROW_STATE.SUCCESS)
+
+  const restoredForm = makeForm()
+  const restored = createBatchReplay({
+    template, rows: parsed.rows, form: restoredForm,
+    storage, storageKey: 'success-state',
+  })
+  assert.equal(restored.snapshot().rows[0].state, ROW_STATE.SUCCESS)
+  assert.ok(restored.confirmBatch(staff).ok)
+  const next = restored.runNext()
+  assert.equal(next.rowId, 'r02')
+  assert.equal(restoredForm.submittedCount, 1)
+  assert.equal(firstForm.submittedCount, 1)
+})
