@@ -1,0 +1,139 @@
+{
+  "generated_at": "2026-11-30T14:29:46.511Z",
+  "environment": "Windows 10 x64 / Edge (headless Playwright)",
+  "note": "讲述人实际语音播报需人工听验；本证据记录每步焦点元素的可访问名/角色与 aria-live 播报文本（讲述人读取来源）",
+  "steps": [
+    {
+      "step": "01",
+      "label": "chat-input-focus",
+      "note": "聚焦聊天输入框（讲述人应读：对话输入，编辑框）",
+      "active": {
+        "tag": "textarea",
+        "role": "textarea",
+        "name": "对话输入",
+        "id": "chat-input"
+      },
+      "announcement": ""
+    },
+    {
+      "step": "02",
+      "label": "palette-open",
+      "note": "命令面板打开（讲述人应读：搜索命令，组合框，命令列表）",
+      "active": {
+        "tag": "input",
+        "role": "combobox",
+        "name": "搜索命令",
+        "id": "command-input"
+      },
+      "announcement": ""
+    },
+    {
+      "step": "03",
+      "label": "palette-filtered",
+      "note": "键入\"遗忘\"后过滤（讲述人应读激活项：打开遗忘面板）",
+      "active": {
+        "tag": "input",
+        "role": "combobox",
+        "name": "搜索命令",
+        "id": "command-input"
+      },
+      "announcement": ""
+    },
+    {
+      "step": "04",
+      "label": "command-executed",
+      "note": "执行命令后焦点落在\"遗忘\"面板标题（读：遗忘，标题）",
+      "active": {
+        "tag": "h2",
+        "role": "h2",
+        "name": "遗忘",
+        "id": ""
+      },
+      "announcement": ""
+    },
+    {
+      "step": "05",
+      "label": "focus-restored",
+      "note": "Esc 关闭面板后焦点回到聊天输入框",
+      "active": {
+        "tag": "textarea",
+        "role": "textarea",
+        "name": "对话输入",
+        "id": "chat-input"
+      },
+      "announcement": ""
+    },
+    {
+      "step": "06",
+      "label": "scan-start",
+      "note": "扫描导航开启（播报：空格步进，回车激活，Esc 退出）",
+      "active": {
+        "tag": "button",
+        "role": "button",
+        "name": "OmniAble 记忆工作台，打开项目资料",
+        "id": ""
+      },
+      "announcement": "扫描导航已开启：空格步进，回车激活，Esc 退出"
+    },
+    {
+      "step": "07",
+      "label": "scan-step",
+      "note": "空格步进，高亮移动到下一目标",
+      "active": {
+        "tag": "button",
+        "role": "button",
+        "name": "项目资料",
+        "id": ""
+      },
+      "announcement": "扫描导航已开启：空格步进，回车激活，Esc 退出"
+    },
+    {
+      "step": "08",
+      "label": "scan-activate",
+      "note": "回车激活当前高亮目标，焦点随之转移",
+      "active": {
+        "tag": "h1",
+        "role": "h1",
+        "name": "项目资料",
+        "id": "project-home-title"
+      },
+      "announcement": "扫描导航已开启：空格步进，回车激活，Esc 退出"
+    },
+    {
+      "step": "09",
+      "label": "scan-exit",
+      "note": "Esc 退出扫描（播报：已退出扫描导航）",
+      "active": {
+        "tag": "h1",
+        "role": "h1",
+        "name": "项目资料",
+        "id": "project-home-title"
+      },
+      "announcement": "已退出扫描导航"
+    },
+    {
+      "step": "10",
+      "label": "confirmation-card",
+      "note": "确认卡出现，焦点在\"拒绝（Esc）\"按钮（读：需要确认的写入文件 D:/demo/a.txt）",
+      "active": {
+        "tag": "button",
+        "role": "button",
+        "name": "拒绝（Esc）",
+        "id": ""
+      },
+      "announcement": ""
+    },
+    {
+      "step": "11",
+      "label": "confirmation-denied",
+      "note": "Esc 拒绝后卡片显示\"已拒绝\"",
+      "active": {
+        "tag": "body",
+        "role": "body",
+        "name": "OmniAble记忆工作台项目资料对话实时 API 已连接demo_user菜单菜单关闭用户 ID切换用户当前用户demo_user↻ 同步实时 API 已连接",
+        "id": ""
+      },
+      "announcement": "已拒绝本次文件变更"
+    }
+  ]
+}
