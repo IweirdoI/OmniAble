@@ -111,13 +111,16 @@ export function createTaskBoard(state, request, now = () => '') {
   const reviewStep = (user, taskId, stepId) =>
     _taskAction(user, taskId, `/steps/${encodeURIComponent(stepId)}/review`)
 
+  // 授权代办：连续执行非外发待执行步骤（服务端外发/未知/失败即停）
+  const runAll = (user, taskId) => _taskAction(user, taskId, '/run-all')
+
   async function updateDraft(user, taskId, draft) {
     return _taskAction(user, taskId, '/draft', { user_id: user, draft })
   }
 
   return {
     reset, load, create, recover, open, currentDetail,
-    suspend, resume, takeover, runStep, confirmStep, reviewStep, updateDraft,
+    suspend, resume, takeover, runStep, confirmStep, reviewStep, runAll, updateDraft,
   }
 }
 

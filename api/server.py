@@ -729,6 +729,19 @@ def takeover_agent_task(user_id: str, task_id: str) -> dict[str, Any]:
     return {"user_id": user_id, "task": task}
 
 
+@app.post("/agent/tasks/{user_id}/{task_id}/run-all")
+def run_agent_task_all(user_id: str, task_id: str) -> dict[str, Any]:
+    """授权代办：按顺序执行全部待执行的非外发步骤；外发/未知/失败即停。"""
+    try:
+        return {"user_id": user_id, "task": task_runner.run_all(user_id, task_id)}
+    except TaskStepError as exc:
+        status = 404 if exc.code.endswith("not_found") else 409
+        raise HTTPException(status_code=status, detail={
+            "code": exc.code, "message": exc.message}) from exc
+    except TaskStoreError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @app.post("/agent/tasks/{user_id}/{task_id}/steps/{step_id}/run")
 def run_agent_task_step(user_id: str, task_id: str, step_id: str) -> dict[str, Any]:
     """显式执行一个步骤（assist 模式返回提示不执行；外发先确认；

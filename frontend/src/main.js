@@ -463,6 +463,8 @@ createApp({
     const modeOptions = [['assist', '提示协助'], ['step', '分步协作'], ['delegate', '授权代办']]
     const taskStatusLabel = (status) => TASK_STATUS_LABELS[status] || status
     const activeTask = computed(() => tasks.detail?.task || null)
+    const hasRunnableSteps = computed(() =>
+      (tasks.detail?.task?.steps || []).some((s) => s.status === 'pending' && !s.external))
     const taskDraftView = computed(() => {
       const draft = { ...(tasks.detail?.task?.draft || {}) }
       delete draft.note
@@ -510,6 +512,7 @@ createApp({
       if (taskCreating.value || taskBusy.value) return
       if (!live.value) return tell('请先连接本地 API')
       if (!taskForm.goal.trim()) return tell('请先填写任务目标')
+      const requestSession = sessionKey.value
       const scope = parseScope()
       if (taskForm.mode === 'delegate' && !scope.length) {
         taskNotice.value = '授权代办必须填写授权范围；请逐行列出允许代办的动作或资料。'
@@ -525,15 +528,20 @@ createApp({
           kind: taskForm.kind, goal: taskForm.goal.trim(),
           mode: taskForm.mode, payload, scope,
         })
+        // 创建期间切换了用户/新对话：旧创建响应作废（不得触发新用户 404）
+        if (requestSession !== sessionKey.value) return
         openTaskId.value = task.id
         await taskBoard.open(user.value.trim(), task.id)
+        if (requestSession !== sessionKey.value) return
         await loadTasks()
         tell('任务已创建，可分步执行')
       } catch (error) {
-        taskNotice.value = `任务创建失败：${error.message}`
-        tell('任务创建失败')
+        if (requestSession === sessionKey.value) {
+          taskNotice.value = `任务创建失败：${error.message}`
+          tell('任务创建失败')
+        }
       } finally {
-        taskCreating.value = false
+        if (requestSession === sessionKey.value) taskCreating.value = false
       }
     }
 
@@ -586,6 +594,31 @@ createApp({
     const suspendTask = () => taskAction(taskBoard.suspend)
     const resumeTask = () => taskAction(taskBoard.resume)
     const takeoverTask = () => taskAction(taskBoard.takeover)
+
+    // 授权代办：连续执行全部非外发待执行步骤（外发/未知/失败即停）
+    const runAllTask = async () => {
+      const task = taskBoard.currentDetail()
+      if (!task || taskBusy.value) return
+      const requestSession = sessionKey.value
+      const requestUser = user.value.trim()
+      taskBusy.value = true
+      taskNotice.value = ''
+      try {
+        await taskBoard.runAll(requestUser, task.id)
+        if (requestSession === sessionKey.value) {
+          await taskBoard.open(requestUser, task.id).catch(() => {})
+          await loadTasks()
+        }
+      } catch (error) {
+        if (requestSession !== sessionKey.value) return
+        taskNotice.value = error.message
+        tell(`未执行：${error.message}`)
+        try { await taskBoard.open(requestUser, task.id) } catch {}
+        await loadTasks()
+      } finally {
+        if (requestSession === sessionKey.value) taskBusy.value = false
+      }
+    }
 
     const saveTaskDraft = async () => {
       const task = taskBoard.currentDetail()
@@ -1301,7 +1334,7 @@ createApp({
       tasks, openTaskId, activeTask, taskBusy, taskCreating, taskForm, taskNotice,
       taskDraftNote, taskDraftView, stepLabels, modeLabels, modeOptions,
       loadTasks, loadMoreTasks, openTaskPanel, createTask, openTask, backToTaskList,
-      runTaskStep, confirmTaskStep, reviewTaskStep, suspendTask, resumeTask,
+      runTaskStep, confirmTaskStep, reviewTaskStep, suspendTask, resumeTask, runAllTask, hasRunnableSteps,
       takeoverTask, saveTaskDraft, taskStatusLabel,
     }
   },
@@ -1624,6 +1657,7 @@ createApp({
                   <button v-if="activeTask.status !== 'suspended' && activeTask.status !== 'completed' && activeTask.status !== 'failed'" class="ghost-button" type="button" :disabled="taskBusy" @click="suspendTask()">暂停</button>
                   <button v-if="activeTask.status === 'suspended'" class="ghost-button" type="button" :disabled="taskBusy" @click="resumeTask()">恢复</button>
                   <button v-if="activeTask.mode !== 'assist' && activeTask.status !== 'completed' && activeTask.status !== 'failed'" class="ghost-button" type="button" :disabled="taskBusy" @click="takeoverTask()">接管</button>
+                  <button v-if="activeTask.mode === 'delegate' && hasRunnableSteps && ['ready','waiting_user'].includes(activeTask.status)" class="secondary-button" type="button" data-testid="task-run-all" :disabled="taskBusy" @click="runAllTask()">授权并执行全部</button>
                 </div>
                 <section class="side-section" data-testid="task-authorization-scope">
                   <div class="section-title"><h3>授权范围</h3><span>{{ activeTask.mode === 'delegate' ? '本人确认' : '当前模式' }}</span></div>

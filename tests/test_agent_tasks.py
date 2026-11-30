@@ -433,3 +433,55 @@ def test_api_create_persists_delegation_scope():
     assert task["scope"] == ["生成日程草稿", "外发前单独确认"]
     fetched = client.get(f"/agent/tasks/alice/{task['id']}").json()["task"]
     assert fetched["scope"] == ["生成日程草稿", "外发前单独确认"]
+
+# ---------------------------------------------------------------------------
+# 复审补齐：授权代办连续执行（run-all）
+# ---------------------------------------------------------------------------
+
+def test_run_all_executes_until_external_and_parks(stores):
+    store, _ = stores
+    runner = TaskRunner(store)
+    plan = build_plan("life_schedule", {"text": "周一 09:00 例会"})
+    task = store.create_task("alice", kind="life_schedule", goal="整理日程",
+                             mode="delegate", steps=plan,
+                             scope=["生成日程草稿"])
+    final = runner.run_all("alice", task["id"])
+    statuses = {s["step_id"]: s["status"] for s in final["steps"]}
+    assert statuses["collect"] == "done" and statuses["organize"] == "done"
+    assert statuses["push"] == "pending", "外发步骤不得被代办执行"
+    assert final["stopped_reason"] == "external_confirmation_required"
+    assert final["status"] == "waiting_user"
+
+
+def test_run_all_rejects_step_mode_and_terminal(stores):
+    store, _ = stores
+    runner = TaskRunner(store)
+    plan = build_plan("life_schedule", {"text": "周一 09:00 例会"})
+    stepped = store.create_task("alice", kind="life_schedule", goal="g",
+                                mode="step", steps=plan, scope=[])
+    with pytest.raises(TaskStepError) as exc:
+        runner.run_all("alice", stepped["id"])
+    assert exc.value.code == "not_delegate"
+    delegated = store.create_task("alice", kind="life_schedule", goal="g",
+                                  mode="delegate", steps=plan, scope=["x"])
+    store.set_task_status("alice", delegated["id"], "completed")
+    with pytest.raises(TaskStepError) as exc:
+        runner.run_all("alice", delegated["id"])
+    assert exc.value.code == "task_not_runnable"
+
+
+def test_api_run_all_endpoint_with_scope():
+    created = client.post("/agent/tasks", json={
+        "user_id": "alice", "kind": "work_verify", "goal": "核验字段",
+        "mode": "delegate",
+        "payload": {"text": "订单号: A1024", "expected": {"订单号": "A1024"}},
+        "scope": ["提取字段", "核对字段"],
+    }).json()["task"]
+    run = client.post(f"/agent/tasks/alice/{created['id']}/run-all")
+    assert run.status_code == 200
+    task = run.json()["task"]
+    statuses = {s["step_id"]: s["status"] for s in task["steps"]}
+    assert statuses["parse"] == "done" and statuses["verify"] == "done"
+    assert statuses["submit"] == "pending"
+    assert task["stopped_reason"] == "external_confirmation_required"
+

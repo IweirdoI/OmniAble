@@ -122,6 +122,17 @@ const openTasks = async (page) => {
     assert.match(await page.getByTestId('task-authorization-scope').innerText(), /生成日程草稿/)
     check('delegation requires and persists authorization scope')
 
+    // 5d) 代办一键执行：非外发步骤顺序完成，外发步骤停下等待单独确认
+    await page.getByTestId('task-run-all').click()
+    await page.waitForFunction(() =>
+      document.querySelector('[data-testid=task-step-organize]')?.textContent.includes('已完成'),
+    undefined, { timeout: 10000 })
+    const pushState = await page.locator('[data-testid=task-step-push]').innerText()
+    assert.match(pushState, /待执行|单独确认/, '外发步骤不得被代办执行')
+    assert.equal(await page.locator('[data-testid=task-run-all]').count(), 0,
+      '没有可代办步骤时按钮应消失')
+    check('delegate run-all executes non-external steps and stops at the external one')
+
     // 5c) 切换用户必须清空旧任务表单，不显示上一个用户的资料。
     await page.getByTestId('task-back').click()
     await page.fill('#task-goal', '上一个用户的残留草稿')

@@ -114,6 +114,50 @@ class TaskRunner:
             raise TaskStepError("step_not_found", "步骤不存在。")
         return updated
 
+    def run_all(self, user_id: str, task_id: str) -> dict[str, Any]:
+        """授权代办执行：按顺序执行全部待执行的非外发步骤。
+
+        - 仅 delegate 模式可用（assist 只提示、step 需逐步显式触发）；
+        - 外发步骤（external）不自动执行——停下并置 waiting_user；
+        - 结果未知/失败同样立即停下，不继续后续步骤；
+        - 返回执行后的完整任务（父状态、步骤回执与计数一并刷新）。
+        """
+        task = self.store.get_task(user_id, task_id)
+        if task is None:
+            raise TaskStepError("task_not_found", "任务不存在。")
+        if task["mode"] != "delegate":
+            raise TaskStepError(
+                "not_delegate",
+                "只有授权代办模式可以连续执行；分步协作请逐步执行。")
+        if task["status"] in ("suspended", "completed", "failed"):
+            raise TaskStepError(
+                "task_not_runnable",
+                f"任务状态 {task['status']}，不能继续执行。")
+        pending = [s for s in task["steps"] if s["status"] == "pending"]
+        if not pending:
+            raise TaskStepError("nothing_to_run", "没有待执行的步骤。")
+        stopped = None
+        for step in pending:
+            if step["external"]:
+                stopped = "external_confirmation_required"
+                self.store.set_task_status(
+                    user_id, task_id, "waiting_user",
+                    detail="外发/正式提交步骤需单独确认，已停在等待用户")
+                break
+            try:
+                self.run_step(user_id, task_id, step["step_id"])
+            except TaskStepError as exc:
+                stopped = exc.code
+                break
+            except TaskStoreError:
+                stopped = "task_not_runnable"
+                break
+        final = self.store.get_task(user_id, task_id)
+        assert final is not None
+        if stopped:
+            final["stopped_reason"] = stopped
+        return final
+
     # -- 门控 ---------------------------------------------------------------
 
     def _ensure_external_confirmed(self, step: dict[str, Any],
