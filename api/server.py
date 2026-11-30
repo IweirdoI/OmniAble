@@ -77,6 +77,7 @@ class TaskCreateRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=500)
     mode: str = Field(pattern="^(assist|step|delegate)$")
     payload: dict[str, Any] = Field(default_factory=dict)
+    scope: list[str] = Field(default_factory=list)
 
 
 class TaskDraftUpdate(BaseModel):
@@ -644,7 +645,7 @@ def create_agent_task(req: TaskCreateRequest) -> dict[str, Any]:
     try:
         task = task_store.create_task(
             req.user_id, kind=req.kind, goal=req.goal, mode=req.mode,
-            steps=plan, draft={"payload": req.payload})
+            steps=plan, draft={"payload": req.payload}, scope=req.scope)
     except TaskStoreError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"user_id": req.user_id, "task": task}

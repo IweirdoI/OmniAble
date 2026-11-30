@@ -123,6 +123,23 @@ test('updateDraft posts the user-scoped draft payload', async () => {
   assert.deepEqual(captured.body, { user_id: 'alice', draft: { note: '补充说明' } })
 })
 
+test('create posts an explicit delegation scope and recover is user-scoped', async () => {
+  const calls = []
+  const board = createTaskBoard(state(), async (path, options) => {
+    calls.push({ path, body: options.body ? JSON.parse(options.body) : null })
+    return path.endsWith('/recover') ? { recovered: [] } : { task: task('a') }
+  })
+  await board.create('alice', {
+    kind: 'life_schedule', goal: '整理日程', mode: 'delegate', payload: {},
+    scope: ['生成日程草稿', '外发前单独确认'],
+  })
+  await board.recover('alice')
+  assert.deepEqual(calls[0].body.scope, ['生成日程草稿', '外发前单独确认'])
+  assert.equal(calls[0].body.mode, 'delegate')
+  assert.ok(calls[1].path.endsWith('/tasks/alice/recover'))
+  assert.equal(calls[1].body, null)
+})
+
 test('labels cover every task/step/mode value', () => {
   for (const key of ['ready', 'running', 'waiting_user', 'suspended', 'completed', 'failed']) {
     assert.ok(TASK_STATUS_LABELS[key], '缺少任务状态文案：' + key)

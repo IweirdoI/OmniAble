@@ -26,9 +26,13 @@ const openTasks = async (page) => {
 ;(async () => {
   const browser = await chromium.launch(launchOptions())
   let page = null
+  let recoverRequests = 0
   try {
     page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
     page.setDefaultTimeout(15000)
+    page.on('request', request => {
+      if (request.url().includes('/agent/tasks/') && request.url().endsWith('/recover')) recoverRequests += 1
+    })
     await page.goto(base.href + '?view=chat', { waitUntil: 'networkidle' })
     await waitConnected(page)
     await switchUser(page, USER)
@@ -75,6 +79,9 @@ const openTasks = async (page) => {
     await page.locator('[data-testid=task-run-submit]').click()
     await page.waitForFunction(() =>
       document.querySelector('[data-testid=task-step-submit]')?.textContent.includes('已完成'))
+    await page.waitForFunction(() =>
+      document.querySelector('.task-detail .section-kicker')?.textContent.includes('已完成'))
+    assert.match(await page.getByTestId('task-draft').innerText(), /数量/)
     check('external step runs after its own confirmation')
 
     // 4) 暂停/恢复/接管：改用生活通知任务（核验任务已 completed，暂停
@@ -100,6 +107,31 @@ const openTasks = async (page) => {
     await page.waitForFunction(() => true)
     check('draft supplement saved')
 
+    // 5b) 授权代办必须给范围，并在详情中可读；提交后详情重新拉取回执。
+    await page.getByTestId('task-back').click()
+    await page.selectOption('#task-kind', 'life_schedule')
+    await page.selectOption('#task-mode', 'delegate')
+    await page.fill('#task-goal', '授权代办日程')
+    await page.fill('#task-text', '周五 10:00 发货')
+    await page.getByTestId('task-create-submit').click()
+    await page.waitForSelector('[data-testid=task-notice]')
+    assert.match(await page.getByTestId('task-notice').innerText(), /授权范围/)
+    await page.fill('#task-scope', '生成日程草稿\n外发前单独确认')
+    await page.getByTestId('task-create-submit').click()
+    await page.waitForSelector('[data-testid=task-authorization-scope]')
+    assert.match(await page.getByTestId('task-authorization-scope').innerText(), /生成日程草稿/)
+    check('delegation requires and persists authorization scope')
+
+    // 5c) 切换用户必须清空旧任务表单，不显示上一个用户的资料。
+    await page.getByTestId('task-back').click()
+    await page.fill('#task-goal', '上一个用户的残留草稿')
+    await switchUser(page, USER + '_other')
+    await openTasks(page)
+    assert.equal(await page.getByTestId('task-goal').inputValue(), '')
+    await switchUser(page, USER)
+    await openTasks(page)
+    check('switching users clears stale task form state')
+
     // 6) 重启恢复：刷新后任务列表仍在、状态可见（suspended/完成态不丢）
     await page.reload({ waitUntil: 'networkidle' })
     await waitConnected(page)
@@ -107,10 +139,14 @@ const openTasks = async (page) => {
     await openTasks(page)
     await page.waitForFunction(() =>
       document.querySelectorAll('[class*=task-card]').length >= 1)
+    assert.ok(recoverRequests > 0, '重连后应调用重启恢复')
+    await page.locator('.task-card').first().click()
+    await page.waitForSelector('[data-testid=task-steps]')
     const railText = await page.locator('#dock-panel-tasks').innerText()
-    assert.match(railText, /核验|日程/, '重启后任务列表仍在')
-    check('tasks persist across reload with statuses visible')
+    assert.match(railText, /核验|日程/, '重启后任务列表和详情仍可打开')
+    check('tasks persist across reload with statuses visible and recovery requested')
 
+    await page.getByTestId('task-back').click()
     // 7) 手机视口：375px 宽任务面板可用（创建按钮可见可点）
     await page.setViewportSize({ width: 375, height: 720 })
     await page.waitForTimeout(400)

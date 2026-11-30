@@ -420,3 +420,16 @@ def test_api_recover_after_restart():
     task = recovered.json()["recovered"][0]
     assert task["status"] == "suspended"
     assert task["steps"][0]["status"] == "unknown"
+
+
+def test_api_create_persists_delegation_scope():
+    created = client.post("/agent/tasks", json={
+        "user_id": "alice", "kind": "life_schedule", "goal": "整理日程",
+        "mode": "delegate", "payload": {"text": "周一 09:00 例会"},
+        "scope": ["生成日程草稿", "外发前单独确认"],
+    })
+    assert created.status_code == 200
+    task = created.json()["task"]
+    assert task["scope"] == ["生成日程草稿", "外发前单独确认"]
+    fetched = client.get(f"/agent/tasks/alice/{task['id']}").json()["task"]
+    assert fetched["scope"] == ["生成日程草稿", "外发前单独确认"]

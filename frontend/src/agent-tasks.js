@@ -49,12 +49,17 @@ export function createTaskBoard(state, request, now = () => '') {
     }
   }
 
-  async function create(user, { kind, goal, mode, payload }) {
+  async function create(user, { kind, goal, mode, payload, scope = [] }) {
     const data = await request('/agent/tasks', {
       method: 'POST',
-      body: JSON.stringify({ user_id: user, kind, goal, mode, payload }),
+      body: JSON.stringify({ user_id: user, kind, goal, mode, payload, scope }),
     })
     return mapTask(data.task)
+  }
+
+  // 重启恢复：遗留 running 任务转 suspended，未决步骤转 unknown，再载入列表。
+  async function recover(user) {
+    return request(`/agent/tasks/${encodeURIComponent(user)}/recover`, { method: 'POST' })
   }
 
   // 详情：被更新的打开取代时返回 null（调用方不得回填）。
@@ -111,7 +116,7 @@ export function createTaskBoard(state, request, now = () => '') {
   }
 
   return {
-    reset, load, create, open, currentDetail,
+    reset, load, create, recover, open, currentDetail,
     suspend, resume, takeover, runStep, confirmStep, reviewStep, updateDraft,
   }
 }

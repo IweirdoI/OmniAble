@@ -454,9 +454,10 @@ createApp({
     const openTaskId = ref(null)
     const taskBusy = ref(false)
     const taskCreating = ref(false)
-    const taskForm = reactive({ kind: 'life_schedule', goal: '', mode: 'step', text: '', expected: '' })
+    const taskForm = reactive({ kind: 'life_schedule', goal: '', mode: 'step', text: '', expected: '', scope: '' })
     const taskNotice = ref('')
     const taskDraftNote = ref('')
+    let recoveredTaskUser = null
     const stepLabels = STEP_LABELS
     const modeLabels = MODE_LABELS
     const modeOptions = [['assist', '提示协助'], ['step', '分步协作'], ['delegate', '授权代办']]
@@ -467,13 +468,27 @@ createApp({
       delete draft.note
       return Object.keys(draft).length ? JSON.stringify(draft, null, 2) : '（暂无产出）'
     })
-    const loadTasks = () => taskBoard.load(user.value.trim())
+    const loadTasks = async () => {
+      const current = user.value.trim()
+      if (!current) return false
+      if (live.value && recoveredTaskUser !== current) {
+        try {
+          await taskBoard.recover(current)
+          recoveredTaskUser = current
+        } catch (error) {
+          // Recovery failure must not hide the list; the next explicit load
+          // retries recovery so unfinished steps remain reviewable.
+          taskNotice.value = `重启恢复检查失败：${error.message}`
+        }
+      }
+      return taskBoard.load(current)
+    }
     const loadMoreTasks = () => taskBoard.load(user.value.trim(), { offset: tasks.items.length })
 
     const openTaskPanel = async (opener) => {
       await openDock('tasks', opener)
       taskNotice.value = ''
-      loadTasks()
+      await loadTasks()
     }
 
     const parseExpected = () => {
@@ -486,10 +501,20 @@ createApp({
       return fields
     }
 
+    const parseScope = () => [...new Set(taskForm.scope
+      .split(/\r?\n/)
+      .map(item => item.trim())
+      .filter(Boolean))]
+
     const createTask = async () => {
       if (taskCreating.value || taskBusy.value) return
       if (!live.value) return tell('请先连接本地 API')
       if (!taskForm.goal.trim()) return tell('请先填写任务目标')
+      const scope = parseScope()
+      if (taskForm.mode === 'delegate' && !scope.length) {
+        taskNotice.value = '授权代办必须填写授权范围；请逐行列出允许代办的动作或资料。'
+        return tell('授权代办需要授权范围')
+      }
       const payload = {}
       if (taskForm.text.trim()) payload.text = taskForm.text.trim()
       if (taskForm.kind === 'work_verify') payload.expected = parseExpected()
@@ -498,11 +523,11 @@ createApp({
       try {
         const task = await taskBoard.create(user.value.trim(), {
           kind: taskForm.kind, goal: taskForm.goal.trim(),
-          mode: taskForm.mode, payload,
+          mode: taskForm.mode, payload, scope,
         })
         openTaskId.value = task.id
         await taskBoard.open(user.value.trim(), task.id)
-        loadTasks()
+        await loadTasks()
         tell('任务已创建，可分步执行')
       } catch (error) {
         taskNotice.value = `任务创建失败：${error.message}`
@@ -542,12 +567,15 @@ createApp({
       taskNotice.value = ''
       try {
         await fn(user.value.trim(), task.id, stepId)
-        loadTasks()
+        // Step endpoints may only return the changed step; reload the task so
+        // status, counts, draft and receipt are not stale after a submission.
+        await taskBoard.open(user.value.trim(), task.id)
+        await loadTasks()
       } catch (error) {
         taskNotice.value = error.message
         tell(`未执行：${error.message}`)
         try { await taskBoard.open(user.value.trim(), task.id) } catch {}
-        loadTasks()
+        await loadTasks()
       } finally {
         taskBusy.value = false
       }
@@ -567,8 +595,9 @@ createApp({
       try {
         await taskBoard.updateDraft(user.value.trim(), task.id,
           { ...task.draft, note: taskDraftNote.value })
+        await taskBoard.open(user.value.trim(), task.id)
+        await loadTasks()
         tell('补充信息已保存')
-        loadTasks()
       } catch (error) {
         taskNotice.value = error.message
       } finally {
@@ -914,6 +943,17 @@ createApp({
       sessionRail.reset()
       taskBoard.reset()
       openTaskId.value = null
+      recoveredTaskUser = null
+      taskForm.goal = ''
+      taskForm.text = ''
+      taskForm.expected = ''
+      taskForm.scope = ''
+      taskForm.kind = 'life_schedule'
+      taskForm.mode = 'step'
+      taskNotice.value = ''
+      taskDraftNote.value = ''
+      taskBusy.value = false
+      taskCreating.value = false
       messages.value = [greeting()]
       memories.value = []
       events.value = []
@@ -1554,6 +1594,8 @@ createApp({
                   <input id="task-goal" data-testid="task-goal" v-model="taskForm.goal" :disabled="taskCreating" placeholder="例如：整理这两天的日程" />
                   <label class="field-label" for="task-text">资料或通知原文（可选）</label>
                   <textarea id="task-text" data-testid="task-text" v-model="taskForm.text" :disabled="taskCreating" placeholder="粘贴通知原文或资料字段，每行一条"></textarea>
+                  <label class="field-label" v-if="taskForm.mode === 'delegate'" for="task-scope">授权范围（每行一项，授权代办必填）</label>
+                  <textarea id="task-scope" v-if="taskForm.mode === 'delegate'" data-testid="task-scope" v-model="taskForm.scope" :disabled="taskCreating" placeholder="例如：生成日程草稿&#10;读取当前项目资料&#10;外发前单独确认"></textarea>
                   <label class="field-label" v-if="taskForm.kind === 'work_verify'" for="task-expected">预期字段（每行 字段名: 期望值）</label>
                   <textarea id="task-expected" v-if="taskForm.kind === 'work_verify'" data-testid="task-expected" v-model="taskForm.expected" :disabled="taskCreating" placeholder="订单号: A1024"></textarea>
                   <button class="secondary-button" data-testid="task-create-submit" type="button" :disabled="taskCreating || !live" @click="createTask">{{ taskCreating ? '创建中…' : '创建任务' }}</button>
@@ -1583,6 +1625,13 @@ createApp({
                   <button v-if="activeTask.status === 'suspended'" class="ghost-button" type="button" :disabled="taskBusy" @click="resumeTask()">恢复</button>
                   <button v-if="activeTask.mode !== 'assist' && activeTask.status !== 'completed' && activeTask.status !== 'failed'" class="ghost-button" type="button" :disabled="taskBusy" @click="takeoverTask()">接管</button>
                 </div>
+                <section class="side-section" data-testid="task-authorization-scope">
+                  <div class="section-title"><h3>授权范围</h3><span>{{ activeTask.mode === 'delegate' ? '本人确认' : '当前模式' }}</span></div>
+                  <ul v-if="activeTask.scope && activeTask.scope.length">
+                    <li v-for="item in activeTask.scope" :key="item">{{ item }}</li>
+                  </ul>
+                  <p v-else>未填写授权范围；授权代办不能执行未列出的动作。</p>
+                </section>
                 <ol class="task-steps" data-testid="task-steps">
                   <li v-for="step in activeTask.steps" :key="step.step_id" class="task-step" :data-testid="'task-step-' + step.step_id" :class="'step-' + step.status">
                     <div class="task-step-head">
