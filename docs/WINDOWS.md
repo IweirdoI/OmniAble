@@ -45,6 +45,7 @@ powershell -ExecutionPolicy Bypass -File scripts\dev_windows.ps1
 本地聊天模型需显式配置回环端点和模型名。离线嵌入只从已下载的权重加载，
 远端 Milvus 停用，可选择进程内记忆或本机 Milvus。断网档停用 Agent 网页抓取和终端命令。
 真实模型与干净 Windows 环境的离线验收还需按 TASK-025 的 Issue 记录实测。
+离线动作、虚构日程与订单、重启核对及辅助技术现场步骤见 [Windows 断网与无障碍验收](WINDOWS_OFFLINE_ACCEPTANCE.md)。
 
 ## 语义检索
 

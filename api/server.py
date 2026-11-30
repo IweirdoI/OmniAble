@@ -19,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from api.agentarts import create_router as create_agentarts_router
 from src.common.models import MemoryType, RetrievalQuery
 from src.core.factory import create_orchestrator
 from src.core.orchestrator import MemoryOrchestrator, ProcessInputResult
@@ -39,7 +40,9 @@ from src.agent.task_store import TaskStore, TaskStoreError
 from src.agent.task_runner import TaskRunner, TaskStepError, build_plan
 from src.knowledge.memory_service.milvus_client import MemoryBackendUnavailable
 from src.security.semantic_detector import SemanticDetectionUnavailable
+from src.integrations.agentarts.client import execution_profile
 
+agentarts_runtime = execution_profile()
 orchestrator: MemoryOrchestrator = create_orchestrator()
 
 # Agent 本地会话存储（TASK-018 / Issue #23）：data/agent_sessions.db，
@@ -108,6 +111,7 @@ class ConfirmationDecision(BaseModel):
 
 
 app = FastAPI(title="OmniAble API", version="0.3.0")
+app.include_router(create_agentarts_router(agentarts_runtime))
 
 from api.workspace import router as workspace_router
 from src.agent.workspace import WorkspaceError
@@ -188,6 +192,8 @@ def _activate_chat_run(user_id: str, run_id: str, ctx) -> None:
 
 @app.post("/agent/chat")
 def agent_chat(req: ChatRequest, request: Request) -> dict[str, Any]:
+    if agentarts_runtime is not None:
+        raise HTTPException(status_code=409, detail='AgentArts 模式请从项目资料打开订单核验练习。')
     history_memory_ids = _restore_session(req)
     agent = MemoryAgent(orchestrator)
     record, dup = _begin_chat_run(req, request)
@@ -309,6 +315,8 @@ async def agent_chat_stream(req: ChatRequest, request: Request):
     达到上限直接 429 + Retry-After，不创建无界等候线程。槽位由执行
     worker 在真实退出时释放——未退出的调用继续占用额度。
     """
+    if agentarts_runtime is not None:
+        raise HTTPException(status_code=409, detail='AgentArts 模式请从项目资料打开订单核验练习。')
     history_memory_ids = await asyncio.to_thread(_restore_session, req) if req.session_id else None
     slots = get_stream_slots()
     if not slots.try_acquire():

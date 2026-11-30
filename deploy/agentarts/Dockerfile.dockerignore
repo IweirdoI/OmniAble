@@ -1,0 +1,11 @@
+**
+!deploy/
+!deploy/agentarts/
+!deploy/agentarts/requirements.txt
+!src/
+!src/integrations/
+!src/integrations/agentarts/
+!src/integrations/agentarts/*.py
+!frontend/
+!frontend/src/
+!frontend/src/order-practice-sample.json

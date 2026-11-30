@@ -1,0 +1,13 @@
+{
+  "case_version": "order-verification-sample-v1",
+  "order_id": "DEMO-01",
+  "source": {
+    "name": "客户确认单.md",
+    "version": 1,
+    "fields": {"product": "蓝色收纳盒", "quantity": 3, "unit_price_fen": 2800, "amount_fen": 8400}
+  },
+  "draft": {
+    "name": "待核验订单.md",
+    "fields": {"product": "蓝色收纳盒", "quantity": 2, "unit_price_fen": 2800, "amount_fen": 5600}
+  }
+}
