@@ -69,6 +69,10 @@ _SAFE_BUILTINS = {
     "hasattr": hasattr, "getattr": getattr, "any": any, "all": all,
     "ValueError": ValueError, "TypeError": TypeError, "KeyError": KeyError,
     "RuntimeError": RuntimeError,
+    # 宿主 rename/注入的受限拒绝以 raise PermissionError 表达（import 节点
+    # 改写为不可执行语句）——命名空间必须含有该异常类，否则运行时退化为
+    # NameError（TASK-024 实测发现：拦截生效但错误类型/信息误导）。
+    "PermissionError": PermissionError,
 }
 
 

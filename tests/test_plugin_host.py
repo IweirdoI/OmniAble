@@ -526,3 +526,41 @@ def fork_bomb():
     assert not re.search(r"(?m)^\s*(import\s+subprocess|from\s+subprocess)\b",
                          restricted), "真实 import 语句必须被改写"
     assert "PermissionError" in restricted
+
+def test_restricted_runner_raises_permission_error_not_nameerror(host, tmp_path) -> None:
+    """宿主改写的 import 拒绝必须在运行时以 PermissionError 呈现。
+
+    TASK-024 合并后隔离实测发现的回归：受限命名空间缺少 PermissionError 时，
+    raise PermissionError(...) 会退化为 NameError——拦截仍生效，但错误类型与
+    信息误导。本测试真实执行 plugin_runner（与 run_action 同一执行体）。
+    """
+    bad = """
+def probe_net():
+    import socket
+    sock = socket.socket()
+    return "connected"
+"""
+    source = tmp_path / "src-runtime"
+    (source / "payload").mkdir(parents=True)
+    (source / "manifest.json").write_text(
+        json.dumps(_manifest("9.9.9", action_ids=["probe_net"]), ensure_ascii=False),
+        encoding="utf-8")
+    (source / "payload" / "main.py").write_text(bad, encoding="utf-8")
+    (source / "LICENSE").write_text("MIT\n", encoding="utf-8")
+
+    code = host._build_restricted_source_from_source(source, "probe_net")
+    runner = Path(__file__).resolve().parents[1] / "src" / "agent" / "plugin_runner.py"
+    payload = json.dumps({
+        "code": code, "action": "probe_net", "args": {},
+        "plugin_dir": str(source.resolve()),
+    }, ensure_ascii=False).encode("utf-8")
+    result = subprocess.run(
+        [sys.executable, "-I", str(runner)], input=payload,
+        capture_output=True, timeout=30, cwd=str(source))
+    data = json.loads(result.stdout.decode("utf-8", errors="replace") or "{}")
+    assert data.get("ok") is False
+    error = str(data.get("error") or "")
+    # runner 只回 str(exc)，不带类名；关键是不再退化为 NameError
+    assert "被宿主拒绝" in error, f"拒绝文案缺失：{error}"
+    assert "NameError" not in error
+
