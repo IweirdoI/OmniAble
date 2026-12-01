@@ -1067,3 +1067,11 @@ p, h1, h2, h3, h4 { overflow-wrap: break-word; }
   border-radius: 6px;
   background: rgba(255, 209, 102, .14);
 }
+/* TASK-014：记忆库浏览（只读分页/筛选） */
+.library-toolbar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 8px 0 10px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-raised); }
+.library-toolbar label { display: inline-flex; align-items: center; gap: 6px; color: var(--faint); font-size: 12px; }
+.library-toolbar select { min-height: 32px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 12px; }
+.library-toolbar .library-check { gap: 4px; }
+.library-card .library-content { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.library-actions { display: inline-flex; gap: 8px; }
+.library-detail { display: grid; gap: 8px; }
