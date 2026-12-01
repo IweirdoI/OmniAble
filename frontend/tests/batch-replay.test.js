@@ -412,3 +412,59 @@ test('successful rows stay successful across a storage-backed new engine', () =>
   assert.equal(restoredForm.submittedCount, 1)
   assert.equal(firstForm.submittedCount, 1)
 })
+
+test('submission intent survives a crash before the receipt is persisted', () => {
+  const storage = memoryStorage()
+  const rows = parseCsvRows('productName,quantity\n商品A,2').rows
+  const form = makeForm()
+  let crashedState
+  const execute = form.execute.bind(form)
+  form.execute = action => {
+    const receipt = execute(action)
+    crashedState = storage.getItem('crash')
+    throw new Error('process stopped after external submit')
+  }
+  const batch = createBatchReplay({ template, rows, form, storage, storageKey: 'crash' })
+  batch.confirmBatch(staff)
+  assert.equal(batch.runNext().state, ROW_STATE.NEEDS_REVIEW)
+  assert.equal(form.submittedCount, 1)
+  storage.setItem('crash', crashedState)
+  const nextForm = makeForm()
+  const restored = createBatchReplay({ template, rows, form: nextForm, storage, storageKey: 'crash' })
+  assert.equal(restored.snapshot().rows[0].state, ROW_STATE.NEEDS_REVIEW)
+  restored.confirmBatch(staff)
+  assert.equal(restored.runNext().error, 'awaiting_review')
+  assert.equal(restored.retryRow('r01', { reconfirmed: true }).error, 'not_retryable')
+  assert.equal(nextForm.submittedCount, 0)
+})
+
+test('failed intent persistence stops before any external submission', () => {
+  const storage = memoryStorage()
+  const rows = parseCsvRows('productName,quantity\n商品A,2').rows
+  const form = makeForm()
+  const batch = createBatchReplay({ template, rows, form, storage, storageKey: 'blocked' })
+  assert.ok(batch.confirmBatch(staff).ok)
+  storage.setItem = () => { throw new Error('disk full') }
+  assert.equal(batch.runNext().error, 'persistence_failed')
+  assert.equal(form.submittedCount, 0)
+  assert.equal(batch.runNext().error, 'persistence_failed')
+})
+
+test('failed receipt persistence is reported and restored intent cannot resubmit', () => {
+  const storage = memoryStorage()
+  const rows = parseCsvRows('productName,quantity\n商品A,2').rows
+  const form = makeForm()
+  const execute = form.execute.bind(form)
+  form.execute = action => {
+    const result = execute(action)
+    storage.setItem = () => { throw new Error('disk full') }
+    return result
+  }
+  const batch = createBatchReplay({ template, rows, form, storage, storageKey: 'receipt' })
+  batch.confirmBatch(staff)
+  assert.equal(batch.runNext().error, 'persistence_failed')
+  assert.equal(form.submittedCount, 1)
+  assert.equal(batch.runNext().error, 'persistence_failed')
+  const restored = createBatchReplay({ template, rows, form: makeForm(), storage, storageKey: 'receipt' })
+  assert.equal(restored.snapshot().rows[0].state, ROW_STATE.NEEDS_REVIEW)
+})

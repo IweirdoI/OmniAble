@@ -170,6 +170,7 @@ export function createBatchReplay({
   const durableStorage = storage || (
     storageKey && typeof globalThis !== 'undefined' ? globalThis.localStorage : null
   )
+  let persistenceError = null
   let confirmed = false
   let paused = false
   let cancelled = false
@@ -277,7 +278,18 @@ export function createBatchReplay({
         }
         record(step.stepId, 'ok')
       } else if (step.kind === 'action') {
-        const executed = form.execute(step.actionId)
+        // Save intent before any external effect; an interrupted intent requires review.
+        record(step.stepId, 'submitting')
+        if (!persistState()) return persistenceError
+        let executed
+        try {
+          executed = form.execute(step.actionId)
+        } catch {
+          row.state = ROW_STATE.NEEDS_REVIEW
+          row.reason = { code: 'action_result_unknown', message: '动作中断，提交结果未知，需人工核对。' }
+          awaitingReview = rowId
+          return { ok: true, rowId, state: row.state, reason: row.reason, batchStopped: true }
+        }
         if (!executed.ok) {
           record(step.stepId, 'failed', executed.reason)
           return failRow('action_failed', `动作 ${step.actionId} 执行失败（${executed.reason}）。`)
@@ -346,12 +358,17 @@ export function createBatchReplay({
   })
 
   const persistState = () => {
-    if (!durableStorage || !storageKey) return
+    if (persistenceError) return false
+    if (!durableStorage || !storageKey) return true
     try {
       durableStorage.setItem(storageKey, JSON.stringify({ schema: STATE_FORMAT, state: serializeState() }))
+      return true
     } catch {
-      // A full/unavailable storage must not hide the in-memory state or
-      // pretend that a retry is safe. The caller still gets the live snapshot.
+      confirmed = false
+      paused = true
+      persistenceError = fail('persistence_failed', '保存批次状态失败，已停止执行；恢复存储并重新加载后核对提交结果。')
+      log('persistence_failed', persistenceError.message)
+      return false
     }
   }
 
@@ -388,12 +405,13 @@ export function createBatchReplay({
       }
       confirmed = true
       log('batch_confirmed', `${actor?.name || 'local_user'} 确认 ${report.totalRows} 行`)
-      persistState()
+      if (!persistState()) return persistenceError
       return { ok: true, totalRows: report.totalRows, message: `已确认本批：${report.totalRows} 行；可开始逐行执行。` }
     },
 
     // 执行下一行；返回 null 表示没有可执行行。
     runNext() {
+      if (persistenceError) return persistenceError
       if (!confirmed) return fail('not_confirmed', '请先预检并确认本批目标与记录数。')
       if (cancelled) return fail('cancelled', '本批已取消，剩余行不再执行。')
       if (paused) return fail('paused', '本批已暂停；恢复后继续。')
@@ -405,7 +423,7 @@ export function createBatchReplay({
       const result = executeRow(rowId)
       cursor += 1
       if (result.batchStopped) log('batch_stopped_for_review', rowId)
-      persistState()
+      if (!persistState()) return persistenceError
       return result
     },
 
@@ -426,7 +444,7 @@ export function createBatchReplay({
       if (cancelled) return fail('cancelled', '本批已取消。')
       paused = true
       log('batch_paused', actor?.name || 'staff')
-      persistState()
+      if (!persistState()) return persistenceError
       return { ok: true, message: '本批已暂停；已完成行不会重跑，恢复后从未完成行继续。' }
     },
 
@@ -434,7 +452,7 @@ export function createBatchReplay({
       if (!paused) return fail('not_paused', '本批不在暂停中。')
       paused = false
       log('batch_resumed', actor?.name || 'staff')
-      persistState()
+      if (!persistState()) return persistenceError
       return { ok: true, message: '本批已恢复；从未完成行继续，成功行不重复提交。' }
     },
 
@@ -446,7 +464,7 @@ export function createBatchReplay({
         if (item.state === ROW_STATE.PENDING) item.state = ROW_STATE.CANCELLED
       }
       log('batch_cancelled', reason || actor?.name || 'staff')
-      persistState()
+      if (!persistState()) return persistenceError
       return { ok: true, counts: counts(), message: '本批已取消；剩余行标记为已取消，已完成行保留记录。' }
     },
 
@@ -464,6 +482,7 @@ export function createBatchReplay({
       if (decision !== 'confirmed' && decision !== 'rejected') {
         return fail('invalid_decision', '核对结论只能是 confirmed（结果成立）或 rejected（结果未成立）。')
       }
+      if (decision === 'rejected') row.stepLedger = row.stepLedger.filter(entry => entry.status !== 'submitting')
       row.resolvedDecision = decision
       row.resolvedBy = actor?.name || 'staff'
       row.state = decision === 'confirmed' ? ROW_STATE.SUCCESS : ROW_STATE.FAILED
@@ -473,7 +492,7 @@ export function createBatchReplay({
       }
       awaitingReview = null
       log('review_resolved', `${rowId} -> ${decision}`)
-      persistState()
+      if (!persistState()) return persistenceError
       return { ok: true, rowId, state: row.state, message: `行 ${rowId} 核对完成（${decision}）；可继续执行剩余行。` }
     },
 
@@ -485,7 +504,7 @@ export function createBatchReplay({
       if (row.state === ROW_STATE.NEEDS_REVIEW) return fail('awaiting_review', '待核对行先经人工核对，再决定后续。')
       if (row.state === ROW_STATE.CANCELLED) return fail('cancelled_row', '已取消行不再执行。')
       row.values = { ...row.values, ...(values || {}) }
-      persistState()
+      if (!persistState()) return persistenceError
       return { ok: true, values: { ...row.values }, message: `行 ${rowId} 输入已更新；可重试。` }
     },
 
@@ -510,7 +529,7 @@ export function createBatchReplay({
       const index = order.indexOf(rowId)
       if (index < cursor) cursor = index
       log('row_retried', `${rowId} by ${actor?.name || 'staff'} (reconfirmed)`)
-      persistState()
+      if (!persistState()) return persistenceError
       return { ok: true, rowId, message: `行 ${rowId} 已重新排队（第 ${row.attempts + 1} 次执行）；已完成的步骤与成功行不受影响。` }
     },
 
