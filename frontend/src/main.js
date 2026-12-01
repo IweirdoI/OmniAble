@@ -3,6 +3,7 @@ import './style.css'
 import IngestionPanel from './IngestionPanel.js'
 import WorkspacePanel from './WorkspacePanel.js'
 import ProjectLibrary from './ProjectLibrary.js'
+import TaskWorkspace from './TaskWorkspace.js'
 import { fileLink } from './workspace.js'
 import { authHeaders, requestApi } from './ingestion.js'
 import { marked } from 'marked'
@@ -71,7 +72,7 @@ const greeting = () => ({ ...greetingMessage })
 const EMPTY_FORGET = '尚未执行遗忘操作。'
 
 createApp({
-  components: { IngestionPanel, WorkspacePanel, ProjectLibrary },
+  components: { IngestionPanel, WorkspacePanel, ProjectLibrary, TaskWorkspace },
   setup() {
     const compactViewport = window.matchMedia('(max-width: 900px)')
     const user = ref('demo_user')
@@ -87,7 +88,7 @@ createApp({
     const dock = ref('memory')
     const sidebarOpen = ref(!compactViewport.matches)
     const sidebarWide = ref(false)
-    const surface = ref(new URLSearchParams(window.location.search).get('view') === 'chat' ? 'chat' : 'project')
+    const surface = ref(['chat', 'tasks'].includes(new URLSearchParams(window.location.search).get('view')) ? new URLSearchParams(window.location.search).get('view') : 'project')
     const menuOpen = ref(false)
     const menuButton = ref(null)
     const composer = ref(null)
@@ -113,6 +114,12 @@ createApp({
     const focusChat = async () => {
       await nextTick()
       document.querySelector('.chat-title')?.focus({ preventScroll: true })
+    }
+    const openTasks = async () => {
+      menuOpen.value = false
+      surface.value = 'tasks'
+      await nextTick()
+      document.getElementById('task-home-title')?.focus()
     }
     const openProject = async () => {
       menuOpen.value = false
@@ -1094,7 +1101,7 @@ createApp({
     }
 
     return {
-      surface, openProject, openChat, askFromProject,
+      surface, openProject, openChat, openTasks, askFromProject,
       menuOpen, menuButton, openMenu, closeMenu, returnToChat, trapMenuFocus,
       dock, selectDock, openDock, sidebarOpen, sidebarWide, toggleSidebar, closePanel, onDockKeydown,
       workspaceTarget, workspaceRefresh, openWorkspace, openChatLink,
@@ -1132,7 +1139,7 @@ createApp({
           </span>
           <span class="brand-copy"><b class="brand-name"><span>Omni</span><span class="brand-able">Able</span></b><small>记忆工作台</small></span>
         </button>
-        <nav class="surface-nav" aria-label="主导航"><button type="button" :aria-current="surface === 'project' ? 'page' : null" @click="openProject">项目资料</button><button type="button" :aria-current="surface === 'chat' ? 'page' : null" @click="openChat">对话</button></nav>
+        <nav class="surface-nav" aria-label="主导航"><button type="button" data-testid="open-tasks" :aria-current="surface === 'tasks' ? 'page' : null" @click="openTasks">任务</button><button type="button" :aria-current="surface === 'project' ? 'page' : null" @click="openProject">项目资料</button><button type="button" :aria-current="surface === 'chat' ? 'page' : null" @click="openChat">对话</button></nav>
         <span class="mobile-status" role="status"><i :class="{ live }"></i>{{ statusText }}</span>
         <span class="sr-only" data-testid="active-user">{{ user }}</span>
         <button ref="menuButton" class="mobile-menu-button" type="button" @click="menuOpen ? closeMenu() : openMenu()" :aria-expanded="menuOpen" aria-controls="workspace-menu" :aria-label="menuOpen ? '关闭菜单' : '打开菜单'">{{ menuOpen ? '关闭' : '菜单' }}</button>
@@ -1147,7 +1154,8 @@ createApp({
             <button class="secondary-button sync-button" data-testid="sync-button" :disabled="!live || syncing || ingesting || sending" @click="syncCurrent">{{ syncing ? '同步中…' : '↻ 同步' }}</button>
             <button class="connection-button" data-testid="connection-button" :class="{ live }" :disabled="sending || syncing || ingesting" @click="connect()"><i aria-hidden="true"></i>{{ statusText }}</button>
           </div>
-          <div class="mobile-menu-actions">
+          <div class="mobile-menu-actions"><button type="button" data-testid="mobile-open-tasks" @click="openTasks"><span><b>交代任务</b><small>计划、确认与接管</small></span></button>
+            <button type="button" @click="openChat"><span><b>返回对话</b><small>与助手交流</small></span></button>
             <button type="button" @click="openProject"><span><b>项目资料</b><small>文件、知识页与记忆流转</small></span></button>
             <button type="button" @click="openDock('workspace', $event.currentTarget)"><span class="menu-icon" aria-hidden="true">▤</span><span><b>工作区</b><small>文件、变更与网页</small></span></button>
             <button type="button" @click="openDock('plugins', $event.currentTarget)"><span class="menu-icon" aria-hidden="true">▦</span><span><b>插件</b><small>{{ installedPluginCount }} 个已启用</small></span></button>
@@ -1160,6 +1168,7 @@ createApp({
         <div class="menu-backdrop" v-if="menuOpen" @click="closeMenu" aria-hidden="true"></div>
       </header>
 
+      <TaskWorkspace :key="'tasks-' + user" :user="user" :live="live" :visible="surface === 'tasks'" :inert="menuOpen" />
       <ProjectLibrary v-show="surface === 'project'" :key="'projects-' + user" :inert="menuOpen" :user="user" :live="live" :visible="surface === 'project'" :busy-chat="sending || syncing || ingesting" @chat="openChat" @workspace="openDock('workspace')" @memory="showPanel('overview')" @ingest="openIngestion" @ask="askFromProject" @forget="prepareForget" />
       <main class="dual-layout" v-show="surface === 'chat'" :inert="menuOpen" :class="{ 'sidebar-hidden': !sidebarOpen, 'sidebar-wide': sidebarOpen && sidebarWide, 'mobile-panel-open': sidebarOpen }">
         <nav class="session-rail" aria-label="会话与工作台导航">

@@ -1,0 +1,30 @@
+.task-workspace { min-height: 0; overflow: auto; padding: 24px; color: #e8edf5; background: #101318; }
+.task-page-heading { display: flex; align-items: start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.task-page-heading h1 { font-size: 24px; margin: 0 0 8px; }
+.task-workspace p { line-height: 1.7; overflow-wrap: anywhere; color: #b8c3d3; }
+.task-workspace button, .task-workspace input, .task-workspace select, .task-workspace textarea { font: inherit; color: #e8edf5; background: #202733; border: 1px solid #53617a; border-radius: 8px; padding: 10px 12px; min-height: 44px; max-width: 100%; }
+.task-workspace button { cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+.task-workspace button:disabled { opacity: .5; cursor: not-allowed; }
+.task-workspace :is(button, input, select, textarea, summary):focus-visible { outline: 3px solid #9ac1ff; outline-offset: 3px; }
+.task-workspace label { display: grid; gap: 8px; margin: 16px 0; }
+.task-workspace input, .task-workspace select, .task-workspace textarea { width: 100%; min-width: 0; }
+.task-workspace textarea { min-height: 120px; resize: vertical; line-height: 1.6; }
+.task-workspace pre { padding: 14px; border-radius: 8px; background: #0e1116; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; font-size: 14px; line-height: 1.7; max-height: 340px; }
+.task-columns { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 24px; }
+.task-new, .task-detail { min-width: 0; padding: 20px; border: 1px solid #354155; border-radius: 12px; background: #171d26; }
+.task-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+.task-warning, .task-confirmation { padding: 16px; border: 1px solid #b88c48; background: #2c261b; border-radius: 8px; margin: 16px 0; }
+.task-workspace .task-warning p { color: #f1d9ad; }
+.task-list, .task-steps { padding-left: 22px; }
+.task-list li { margin: 10px 0; }
+.task-list button[aria-current=true] { border-color: #9ac1ff; }
+.task-steps li { padding: 12px 0 20px; border-bottom: 1px solid #354155; }
+.task-workspace summary { min-height: 44px; padding: 10px 0; cursor: pointer; }
+.task-live-status { min-height: 28px; }
+@media (max-width: 800px) {
+  .task-workspace { padding: 14px; }
+  .task-columns { grid-template-columns: minmax(0, 1fr); }
+  .task-page-heading { flex-wrap: wrap; }
+  .task-new, .task-detail { padding: 16px; }
+  .task-workspace input, .task-workspace select, .task-workspace textarea { font-size: 16px; }
+}

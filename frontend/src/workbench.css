@@ -10,6 +10,7 @@ html, body { width: 100%; max-width: 100%; overflow: hidden; }
 .memory-panel[style*="display: none"] + * { min-width: 0; }
 
 button, a, input, textarea, select, summary { touch-action: manipulation; }
+@media (max-width: 600px) { .surface-nav { display: none; } }
 .chat-composer textarea, .forget-input, .ingest-form textarea, .ingest-form input, .ingest-form select { scroll-margin-bottom: 12px; }
 
 @media (max-width: 900px) {
