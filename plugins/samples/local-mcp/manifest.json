@@ -1,0 +1,19 @@
+{
+  "schema": "mokoa.plugin/v1",
+  "id": "com.example.localmcp",
+  "name": "Read-only local MCP example",
+  "version": "1.0.0",
+  "host_api": ">=1.0.0 <2.0.0",
+  "entry": "payload/server.py",
+  "license": "Apache-2.0",
+  "publisher": {"key_id": "local-mcp-dev", "name": "Local development example"},
+  "capabilities": [],
+  "actions": [{
+    "id": "echo", "name": "Echo selected text",
+    "description": "Return supplied text without reading files or memory.",
+    "parameters": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"], "additionalProperties": false},
+    "capabilities": [], "mutates": false
+  }],
+  "dependencies": [],
+  "files": {}
+}

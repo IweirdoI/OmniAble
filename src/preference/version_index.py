@@ -272,6 +272,26 @@ class PreferenceVersionIndex:
                 self.persist(user_id)
         return removed
 
+    def delete_history_version(
+        self,
+        user_id: str,
+        preference_key: str,
+        version: int,
+        scope: str = "scene",
+        scene_id: str | None = None,
+    ) -> bool:
+        """Drop one superseded version without changing the current preference."""
+        record = self.get_record(user_id, preference_key, scope, scene_id)
+        if record is None or version >= record.current_version:
+            return False
+        remaining = [entry for entry in record.versions if entry.version != version]
+        if len(remaining) == len(record.versions):
+            return False
+        record.versions = remaining
+        self.mark_dirty(user_id)
+        self.persist(user_id)
+        return True
+
     def rollback(
         self,
         user_id: str,
