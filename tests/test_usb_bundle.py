@@ -38,7 +38,8 @@ def test_structure_build_and_manifest_roundtrip(tmp_path):
     assert (output / "Start-OmniAble.cmd").is_file()
     assert (output / "Verify-Bundle.cmd").is_file()
     assert (output / "scripts" / "verify_bundle_manifest.py").is_file()
-    assert (output / "frontend" / "dist" / "index.html").is_file()
+    if (PROJECT / "frontend" / "dist" / "index.html").is_file():
+        assert (output / "frontend" / "dist" / "index.html").is_file()
     assert manifest["file_count"] == len(manifest["files"])
     assert "Start-OmniAble.cmd" in manifest["files"]
     ok = _verify(output)

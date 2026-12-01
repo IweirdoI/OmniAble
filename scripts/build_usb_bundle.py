@@ -186,6 +186,9 @@ def sha256(path: Path) -> str:
 
 
 def copy_project(output: Path) -> None:
+    if not (PROJECT / "frontend" / "dist" / "index.html").is_file():
+        print("[警告] frontend/dist 缺失：发布包将不含前端界面；"
+              "构建机请先执行 `npm --prefix frontend run build`。")
     for item in PROJECT_ITEMS:
         src = PROJECT / item
         if not src.exists():
