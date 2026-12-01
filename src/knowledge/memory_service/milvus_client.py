@@ -90,6 +90,7 @@ metadata 的特殊性：注意列表中包含 metadata（JSON类型）。
     ) -> None:
         self.uri = uri
         self.collection = collection
+        self._generation = 0  # TASK-007：写代计数（池缓存失效）
         self.vector_dim = vector_dim
         self.client = client
         # 连接延迟到首次实际操作时进行，避免 Milvus 不可达时整个服务起不来（#4）。
@@ -137,7 +138,13 @@ metadata 的特殊性：注意列表中包含 metadata（JSON类型）。
         self._ensure_connected()
         row = self._build_row(memory_id, content, embedding, metadata)
         self.client.insert(collection_name=self.collection, data=[row])
+        self._generation += 1
         return True
+
+    @property
+    def generation(self) -> int:
+        """写代计数：任何写操作递增，供上层只读缓存（词面候选池）失效。"""
+        return self._generation
 
     def search(
         self,
@@ -317,6 +324,7 @@ metadata 的特殊性：注意列表中包含 metadata（JSON类型）。
             updated["embedding"] = new_embedding
 
         self.client.upsert(collection_name=self.collection, data=[updated])
+        self._generation += 1
         return True
 
     '''两个delete里，以及其他里面的collection是指明某张表'''

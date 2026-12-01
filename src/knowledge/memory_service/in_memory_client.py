@@ -52,6 +52,7 @@ class InMemoryMilvusClient:
         self.uri = uri
         self.collection = collection
         self._records: dict[str, dict[str, Any]] = {}
+        self._generation = 0  # TASK-007：写代计数（池缓存失效）
         self._lock = threading.RLock()
         # 存储向量范数缓存：避免每次检索重复计算（TASK-038）
         self._norms: dict[str, float] = {}
@@ -64,6 +65,11 @@ class InMemoryMilvusClient:
         self._matrix = None
         self._matrix_ids = []
         self._matrix_index = {}
+
+    @property
+    def generation(self) -> int:
+        """写代计数：任何写操作递增，供上层只读缓存失效。"""
+        return self._generation
 
     def insert(
         self,
@@ -85,6 +91,7 @@ class InMemoryMilvusClient:
             self._records[memory_id] = record
             self._norms[memory_id] = _norm(record["embedding"]) if isinstance(record["embedding"], list) else 0.0
             self._invalidate_matrix()
+        self._generation += 1
         return True
 
     @staticmethod
@@ -284,6 +291,7 @@ class InMemoryMilvusClient:
                     record["embedding"] = list(vector)
                 self._norms[memory_id] = _norm(vector) if isinstance(vector, list) else 0.0
                 self._invalidate_matrix()
+        self._generation += 1
         return True
 
     def delete(self, memory_id: str, soft: bool = True) -> bool:
@@ -297,6 +305,7 @@ class InMemoryMilvusClient:
                 del self._records[memory_id]
             self._norms.pop(memory_id, None)
             self._invalidate_matrix()
+        self._generation += 1
         return True
 
     def delete_by_filters(

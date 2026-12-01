@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+from functools import lru_cache
 from typing import Iterable
 
 from src.common.models import MemoryItem, MemoryType
@@ -365,9 +367,18 @@ def prepare_query_overlap(query: str) -> PreparedOverlap:
     return PreparedOverlap(tuple(active), tuple(specific), tuple(terms))
 
 
+@lru_cache(maxsize=4096)
+def _lowered_content(content: str) -> str:
+    """TASK-007：正文小写缓存——同一正文在词面匹配与重排中重复使用。
+
+    key 为正文本身，内容变更自然失效；仅缓存字符串处理结果（无业务状态）。
+    """
+    return content.lower()
+
+
 def _overlap_prepared(prepared: PreparedOverlap, content: str) -> int:
     """用预编译的查询侧对单个正文打分（与 term_overlap 完全等价）。"""
-    body = (content or "").lower()
+    body = _lowered_content(content or "")
     if not body:
         return 0
     score = 0
@@ -593,6 +604,11 @@ def merge_items(*groups: Iterable[MemoryItem]) -> list[MemoryItem]:
     return merged
 
 
+# TASK-007：词面补召命中上限——按重叠分排序后只并入前 N 条，避免数百条
+# 候选拖慢合并与重排（固定语料复测 Recall@5 不降，见验收证据）。
+LEXICAL_HIT_LIMIT = int(os.environ.get("OS_AGENT_LEXICAL_HIT_LIMIT", "40"))
+
+
 def lexical_hits(query: str, pool: Iterable[MemoryItem]) -> list[MemoryItem]:
     # 查询侧预编译一次，对 pool 内每条只做正文匹配（TASK-038）
     prepared = prepare_query_overlap(query)
@@ -602,7 +618,8 @@ def lexical_hits(query: str, pool: Iterable[MemoryItem]) -> list[MemoryItem]:
         if overlap > 0:
             scored.append((overlap, item))
     scored.sort(key=lambda pair: pair[0], reverse=True)
-    return [item for _, item in scored]
+    limit = max(LEXICAL_HIT_LIMIT, 0)
+    return [item for _, item in scored[:limit]] if limit else []
 
 
 def rerank_and_filter(

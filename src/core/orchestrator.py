@@ -10,6 +10,7 @@ Module: core
 from __future__ import annotations
 
 import logging
+import os
 import re
 import sqlite3
 from time import perf_counter
@@ -181,6 +182,14 @@ class MemoryOrchestrator:
         # local demos. Production wiring must go through factory.py, where the
         # configured backend is selected explicitly.
         self._milvus = milvus or InMemoryMilvusClient()
+
+        # TASK-007：词面候选池只读缓存（按用户过滤条件 + 写代计数失效；
+        # TTL 兜底外部进程写入）。缓存的是公开记录列表，不含向量。
+        self._lexical_pool_cache: dict[tuple, tuple[float, list[dict]]] = {}
+        self._lexical_pool_lock = __import__('threading').Lock()
+        self._lexical_pool_ttl = float(
+            os.environ.get('OS_AGENT_LEXICAL_POOL_TTL', '15'))
+        self._lexical_pool_max_entries = 32
 
     def process_input(
         self,
@@ -1017,6 +1026,30 @@ class MemoryOrchestrator:
             superseded_memory_id=latest.id,
         )
 
+    def _candidate_pool(self, filters: dict) -> list[dict]:
+        """TASK-007：词面候选池（只读缓存）。
+
+        键 = 过滤条件签名 + 底层写代计数；写代变化（任意写入）即失效，
+        TTL（默认 15s）兜底跨进程写入。避免每个查询都全量扫数据库
+        （Milvus Lite 实测该步约 310ms）。
+        """
+        signature = tuple(sorted((k, str(v)) for k, v in filters.items()))
+        generation = getattr(self._milvus, "generation", 0)
+        key = (signature, generation)
+        now = __import__('time').perf_counter()
+        with self._lexical_pool_lock:
+            entry = self._lexical_pool_cache.get(key)
+            if entry is not None and now - entry[0] <= self._lexical_pool_ttl:
+                return entry[1]
+        pool = self._milvus.search(None, filters, top_k=10_000)
+        with self._lexical_pool_lock:
+            self._lexical_pool_cache[key] = (now, pool)
+            if len(self._lexical_pool_cache) > self._lexical_pool_max_entries:
+                oldest = min(self._lexical_pool_cache,
+                             key=lambda k: self._lexical_pool_cache[k][0])
+                self._lexical_pool_cache.pop(oldest, None)
+        return pool
+
     def recall(
         self,
         query: RetrievalQuery,
@@ -1181,7 +1214,7 @@ class MemoryOrchestrator:
             mark = _mark("rewrite_query", mark, candidates=len(extra_hits))
             pool = [
                 self._query_hit_to_memory_item(hit)
-                for hit in self._milvus.search(None, request_filters, top_k=10_000)
+                for hit in self._candidate_pool(request_filters)
             ]
             if not include_superseded:
                 pool = [item for item in pool if self._item_is_latest(item)]
