@@ -26,6 +26,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from src.common.data_paths import resolve_data_path
+
 DEFAULT_DB_PATH = "data/agent_tasks.db"
 
 TASK_STATUSES = ("ready", "running", "waiting_user", "suspended",
@@ -84,7 +86,8 @@ class TaskStore:
 
     def __init__(self, db_path: str | Path | None = None, *,
                  project_root: str | None = None) -> None:
-        self.path = Path(db_path or os.getenv("OS_AGENT_TASKS_DB") or DEFAULT_DB_PATH)
+        configured = db_path or os.getenv("OS_AGENT_TASKS_DB")
+        self.path = Path(configured) if configured else resolve_data_path(DEFAULT_DB_PATH)
         if project_root and not self.path.is_absolute():
             self.path = Path(project_root) / self.path
         self.path.parent.mkdir(parents=True, exist_ok=True)

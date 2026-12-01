@@ -22,12 +22,16 @@ U 盘或任意本地目录双击 `Start-OmniAble.cmd` 即启动工作台（浏�
 ## 二、启动与数据位置
 
 - `Start-OmniAble.cmd` 用 `%~dp0` 解析包根——**换盘符/换机器无需改配置**
-- 数据默认写 `包根/data/`（会话/运行记录/任务库/暂存库）
+- 数据默认写 `包根/data/`（会话/运行记录/任务库/调度库/插件库与插件目录/
+  暂存库/偏好目录/脱敏索引）
 - 介质只读或不可写（写探针失败）时自动改存
   `%LOCALAPPDATA%\OmniAble\data`，启动窗口明确提示；插回可写介质后包内
   `data/` 重新优先
+- 回退覆盖全部写路径：启动器设置 `OS_AGENT_DATA_ROOT` 指向实际数据目录，
+  Python 侧所有默认 `data/...` 路径统一重挂到该根（`src/common/data_paths.py`），
+  单项环境变量（如 `OS_AGENT_SESSIONS_DB`）显式设置时仍优先
 - 离线运行环境变量由启动器设置：`OS_AGENT_SERVE_FRONTEND=1`（API 托管
-  前端）、`OS_AGENT_SESSIONS_DB/RUNS_DB/TASKS_DB`（指向数据目录）、
+  前端）、`OS_AGENT_DATA_ROOT`、`OS_AGENT_OFFLINE_MODE=1`、
   `PYTHONPATH=包根`、`PYTHONUTF8=1`；记忆后端默认离线路径，可经
   `configs/default.yaml` 与 `OS_AGENT_MEMORY_BACKEND` 覆盖
 

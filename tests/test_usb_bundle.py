@@ -26,9 +26,13 @@ def _build_script():
 
 
 def _verify(output: Path) -> subprocess.CompletedProcess:
+    # Windows 本地以 -I 运行时 locale 为 cp936，而校验脚本输出 UTF-8 中文；
+    # 显式固定子进程与解码编码，避免不同终端代码页导致 stdout 解析失败。
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     return subprocess.run(
         [sys.executable, str(output / "scripts" / "verify_bundle_manifest.py"),
-         "--root", str(output)], capture_output=True, text=True, timeout=120)
+         "--root", str(output)], capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=120, env=env)
 
 
 def test_structure_build_and_manifest_roundtrip(tmp_path):
@@ -79,6 +83,8 @@ def test_launcher_contains_recovery_branches():
     # 只读回退覆盖全部写路径：暂存库与偏好目录同样指向回退数据目录
     assert "OS_AGENT_STAGING_DB=%DATA%" in launcher
     assert "OS_AGENT_PREFERENCE_DIR=%DATA%" in launcher
+    # 统一数据根：调度/插件/索引等默认 data/ 路径随 DATA 重挂
+    assert "OS_AGENT_DATA_ROOT=%DATA%" in launcher
 
 
 def test_bundle_manifest_lists_licenses_field(tmp_path):
@@ -98,7 +104,8 @@ def test_frontend_static_serve_env():
     dist = PROJECT / "frontend" / "dist"
     if not (dist / "index.html").is_file():
         pytest.skip("frontend/dist 未构建")
-    env = dict(os.environ, OS_AGENT_SERVE_FRONTEND="1")
+    env = dict(os.environ, OS_AGENT_SERVE_FRONTEND="1",
+               PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     code = chr(10).join([
         "from fastapi.testclient import TestClient",
         "from api.server import app",
@@ -110,7 +117,8 @@ def test_frontend_static_serve_env():
     ])
     result = subprocess.run(
         [sys.executable, "-c", code], cwd=str(PROJECT), env=env,
-        capture_output=True, text=True, timeout=180)
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=180)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "200 True 200 ok" in result.stdout, result.stdout
 
@@ -126,4 +134,80 @@ def test_verify_ignores_runtime_artifacts(tmp_path):
     result = _verify(output)
     assert result.returncode == 0, result.stdout
     assert "通过" in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# OS_AGENT_DATA_ROOT：只读介质上所有默认写路径统一回退（二轮复审）
+# ---------------------------------------------------------------------------
+
+_DATA_PATH_ENVS = (
+    "OS_AGENT_SESSIONS_DB", "OS_AGENT_RUNS_DB", "OS_AGENT_TASKS_DB",
+    "OS_AGENT_SCHEDULER_DB", "OS_AGENT_PLUGIN_DB", "OS_AGENT_PLUGINS_DIR",
+    "OS_AGENT_STAGING_DB", "OS_AGENT_PREFERENCE_DIR",
+)
+
+
+def test_data_root_rebases_all_default_write_paths(tmp_path, monkeypatch):
+    """调度库、插件库/目录、脱敏索引、暂存库、偏好目录都落到数据根。"""
+    data = tmp_path / "writable-data"
+    monkeypatch.setenv("OS_AGENT_DATA_ROOT", str(data))
+    for name in _DATA_PATH_ENVS:
+        monkeypatch.delenv(name, raising=False)
+
+    from src.agent.plugin_host import PluginHost
+    from src.agent.run_store import RunStore
+    from src.agent.scheduler import TaskStore as SchedulerTaskStore
+    from src.agent.session_store import SessionStore
+    from src.agent.task_store import TaskStore
+    from src.core.factory import _create_staging_store, resolve_preference_storage_dir
+    from src.security.service import SecurityAndForgetService
+
+    project = tmp_path / "readonly-bundle"  # 模拟介质上的包根
+    project.mkdir()
+
+    session = SessionStore(project_root=project)
+    run = RunStore(project_root=str(project))
+    task = TaskStore(project_root=str(project))
+    scheduler = SchedulerTaskStore(project_root=str(project))
+    host = PluginHost(project_root=str(project))
+    staging, _ttl = _create_staging_store(
+        {"staging_backend": "sqlite"}, project_root=project)
+    security = SecurityAndForgetService()
+    try:
+        assert session.path == data / "agent_sessions.db"
+        assert run.path == data / "agent_runs.db"
+        assert task.path == data / "agent_tasks.db"
+        assert scheduler.path == data / "scheduler.db"
+        assert host.plugins_dir == data / "plugins"
+        assert host.path == data / "plugin_host.db"
+        assert staging.db_path == data / "ingestion_staging.db"
+        assert Path(security.index_path) == data / "security_index.json"
+        assert resolve_preference_storage_dir({}, project_root=project) == data / "preferences"
+        # 包根下不应产生任何数据文件
+        assert not (project / "data").exists()
+    finally:
+        session.close()
+        run.close()
+        task.close()
+        scheduler.close()
+        host.close()
+        staging.close()
+
+
+def test_data_root_keeps_explicit_overrides(tmp_path, monkeypatch):
+    """显式路径/单项环境变量优先于数据根，原有语义不变。"""
+    data = tmp_path / "writable-data"
+    explicit = tmp_path / "explicit.db"
+    monkeypatch.setenv("OS_AGENT_DATA_ROOT", str(data))
+    monkeypatch.setenv("OS_AGENT_SESSIONS_DB", str(explicit))
+
+    from src.agent.session_store import SessionStore
+    from src.common.data_paths import resolve_data_path
+
+    session = SessionStore(project_root=tmp_path / "bundle")
+    try:
+        assert session.path == explicit
+    finally:
+        session.close()
+    assert resolve_data_path("custom/file.db") == Path("custom/file.db")
 

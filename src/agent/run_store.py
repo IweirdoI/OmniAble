@@ -25,6 +25,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from src.common.data_paths import resolve_data_path
+
 DEFAULT_DB_PATH = "data/agent_runs.db"
 
 _SCHEMA = """
@@ -102,7 +104,8 @@ class RunStore:
 
     def __init__(self, db_path: str | Path | None = None, *,
                  project_root: str | None = None) -> None:
-        self.path = Path(db_path or os.getenv("OS_AGENT_RUNS_DB") or DEFAULT_DB_PATH)
+        configured = db_path or os.getenv("OS_AGENT_RUNS_DB")
+        self.path = Path(configured) if configured else resolve_data_path(DEFAULT_DB_PATH)
         if project_root and not self.path.is_absolute():
             self.path = Path(project_root) / self.path
         self.path.parent.mkdir(parents=True, exist_ok=True)
