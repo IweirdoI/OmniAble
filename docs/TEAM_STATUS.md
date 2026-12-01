@@ -47,7 +47,7 @@
 | TASK-039 | [P2] 修复空白图片无说明时接入接口返回 500 | 已完成 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/49 | 20261125-085204 |
 | TASK-040 | [P1] 制定 AgentArts 参赛适配方案并登记设计文档 | 已完成 | Linnea | https://github.com/IweirdoI/mokoa-windows/issues/51 | 20261124-001937 |
 | TASK-041 | [P0] 提供内置订单核验练习资料 | 已完成 | Linnea | https://github.com/IweirdoI/OmniAble/issues/61 | 20261126-174329 |
-| TASK-042 | [P0] 通用任务入口、分步协作与授权代办 | 待审查 | HXFhappiness | https://github.com/IweirdoI/OmniAble/issues/62 | 20261201-195120 |
+| TASK-042 | [P0] 通用任务入口、分步协作与授权代办 | 待审查 | HXFhappiness | https://github.com/IweirdoI/OmniAble/issues/62 | 20261201-195514 |
 | TASK-043 | [P1] 工作样例：可读屏的字段核验与提交前差异核对 | 已完成 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/63 | 20261128-132406 |
 | TASK-044 | [P1] 设计并实现字幕纠错到业务确认 | 已完成 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/64 | 20261128-132417 |
 | TASK-045 | [P1] 实现可审核的对外文字与语音表达 | 已完成 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/65 | 20261128-132419 |
