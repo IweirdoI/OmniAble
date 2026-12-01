@@ -31,7 +31,7 @@
 | TASK-023 | [P1] 制定可离线验证的插件包格式与版本契约 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/31 | 20261201-195045 |
 | TASK-024 | [P1] 实现受限插件宿主与常用内置工具迁移 | 待审查 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/32 | 20261201-195047 |
 | TASK-025 | [P1] 建立 Windows 断网运行配置与本地模型降级 | 待审查 | HXFhappiness | https://github.com/IweirdoI/OmniAble/issues/33 | 20261201-195051 |
-| TASK-026 | [P1] 提供免安装的 Windows U 盘发行包 | 待审查 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/34 | 20261201-195053 |
+| TASK-026 | [P1] 提供免安装的 Windows U 盘发行包 | 待审查 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/34 | 20261201-200727 |
 | TASK-027 | [P1] 建立可被语音、键盘和读屏调用的桌面命令 | 待审查 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/35 | 20261201-195056 |
 | TASK-028 | [P1] 实现普通话离线语音操控与可打断反馈 | 待开始 |  | https://github.com/IweirdoI/mokoa-windows/issues/36 | 20261122-204455 |
 | TASK-029 | [P1] 录制一次操作并生成可编辑的参数化流程 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/37 | 20261201-195058 |
