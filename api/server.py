@@ -643,6 +643,24 @@ def delete_agent_session(user_id: str, session_id: str) -> dict[str, Any]:
 # 结果可见；暂停、接管、补充信息；外发单独确认；unknown 不得自动重发。
 # ---------------------------------------------------------------------------
 
+@app.get("/agent/tasks/templates")
+def list_task_templates() -> dict[str, Any]:
+    """任务模板（计划步骤与是否外发）——前端创建 delegate 时预填授权范围。"""
+    from src.agent.task_runner import TEMPLATES
+
+    return {"templates": {
+        kind: {
+            "goal_hint": tpl["goal_hint"],
+            "steps": [
+                {"step_id": s["step_id"], "name": s["name"],
+                 "external": bool(s.get("external"))}
+                for s in tpl["steps"]
+            ],
+        }
+        for kind, tpl in TEMPLATES.items()
+    }}
+
+
 @app.post("/agent/tasks")
 def create_agent_task(req: TaskCreateRequest) -> dict[str, Any]:
     """创建任务：按样例模板生成计划（两类流走同一状态机与接管机制）。"""
@@ -783,9 +801,15 @@ def review_agent_task_step(user_id: str, task_id: str, step_id: str) -> dict[str
 
 @app.post("/agent/tasks/{user_id}/recover")
 def recover_agent_tasks(user_id: str) -> dict[str, Any]:
-    """重启恢复：遗留 running 任务 → suspended、未决步骤 → unknown。"""
+    """重启恢复：遗留 running 任务 → suspended、未决步骤 → unknown。
+
+    跳过当前进程仍活跃执行的 (user, task)——同进程执行不是"遗留"。
+    """
+    from src.agent.task_runner import active_task_keys
+
     return {"user_id": user_id,
-            "recovered": task_store.passivate_running(user_id)}
+            "recovered": task_store.passivate_running(
+                user_id, skip_keys=active_task_keys())}
 
 
 # CORS：绝不将 allow_origins 设为 "*" 同时 allow_credentials=True（无效且不安全的组合）。

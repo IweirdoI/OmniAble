@@ -381,9 +381,16 @@ class TaskStore:
 
     # -- 重启恢复 -----------------------------------------------------------
 
-    def passivate_running(self, user_id: str | None = None) -> list[dict[str, Any]]:
+    def passivate_running(self, user_id: str | None = None, *,
+                          skip_keys: set[tuple[str, str]] | None = None
+                          ) -> list[dict[str, Any]]:
         """重启恢复：遗留 running 任务 → suspended（明细"重启后中断"），
-        其 running/unknown 步骤 → unknown（结果未知，不冒充成功/失败）。"""
+        其 running/unknown 步骤 → unknown（结果未知，不冒充成功/失败）。
+
+        skip_keys：当前进程仍在执行的 (user_id, task_id)——同进程活跃执行
+        不是遗留，必须跳过（复审项：首次查询触发 recover 不得误伤活跃运行）。
+        """
+        skip = skip_keys or set()
         affected: list[dict[str, Any]] = []
         with self._lock, self._conn:
             self._conn.execute("BEGIN IMMEDIATE")
@@ -392,6 +399,8 @@ class TaskStore:
             params: dict[str, Any] = {"u": user_id} if user_id else {}
             rows = self._conn.execute(query, params).fetchall()
             for row in rows:
+                if (row["user_id"], row["id"]) in skip:
+                    continue
                 self._conn.execute(
                     "UPDATE tasks SET status = 'suspended',"
                     " detail = '重启后中断，请核对后继续', updated_at = :ts"

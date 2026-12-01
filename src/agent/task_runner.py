@@ -22,6 +22,45 @@ from uuid import uuid4
 from src.agent.task_store import TaskStoreError
 from typing import Any
 
+# 同进程活跃执行登记：recover 只处理遗留（上一进程）running 任务，
+# 不误伤当前进程仍在执行的步骤（复审项：首次查询触发 recover 需区分）。
+_ACTIVE_TASK_KEYS: set[tuple[str, str]] = set()
+_ACTIVE_LOCK = __import__("threading").Lock()
+
+
+def active_task_keys() -> set[tuple[str, str]]:
+    with _ACTIVE_LOCK:
+        return set(_ACTIVE_TASK_KEYS)
+
+
+def _enter_active(user_id: str, task_id: str) -> None:
+    with _ACTIVE_LOCK:
+        _ACTIVE_TASK_KEYS.add((user_id, task_id))
+
+
+def _leave_active(user_id: str, task_id: str) -> None:
+    with _ACTIVE_LOCK:
+        _ACTIVE_TASK_KEYS.discard((user_id, task_id))
+
+
+def _norm(text: str) -> str:
+    return "".join(str(text or "").split()).lower()
+
+
+def _step_authorized(step: dict[str, Any], scope: list[str]) -> bool:
+    """授权范围过滤：步骤名/动作/步骤 id 与任一授权项互相包含即视为已授权。"""
+    entries = [_norm(item) for item in scope if _norm(item)]
+    if not entries:
+        return False
+    targets = [_norm(step.get("name")), _norm(step.get("action")),
+               _norm(step.get("step_id"))]
+    for entry in entries:
+        for target in targets:
+            if target and (entry in target or target in entry):
+                return True
+    return False
+
+
 GUIDE = {
     "assist": "提示协助模式：以下步骤由你亲自操作，Agent 提供说明。",
 }
@@ -55,10 +94,13 @@ class TaskRunner:
         task = self.store.get_task(user_id, task_id)
         if task is None:
             raise TaskStepError("task_not_found", "任务不存在。")
+        _enter_active(user_id, task_id)
         try:
             return self._run_step_checked(user_id, task_id, task, step_id)
         except TaskStoreError as exc:
             raise TaskStepError("task_not_runnable", str(exc)) from exc
+        finally:
+            _leave_active(user_id, task_id)
 
     def _run_step_checked(self, user_id: str, task_id: str,
                           task: dict[str, Any], step_id: str) -> dict[str, Any]:
@@ -133,25 +175,66 @@ class TaskRunner:
             raise TaskStepError(
                 "task_not_runnable",
                 f"任务状态 {task['status']}，不能继续执行。")
+        scope = [str(item) for item in (task.get("scope") or [])]
+        if not scope:
+            names = "；".join(s["name"] for s in task["steps"] if not s["external"])
+            raise TaskStepError(
+                "scope_required",
+                "授权范围为空：代办执行必须先在授权范围内列明允许的步骤。"
+                f"待授权步骤：{names}")
+        unknown = [s for s in task["steps"] if s["status"] == "unknown"]
+        if unknown:
+            names = "；".join(s["name"] for s in unknown)
+            raise TaskStepError(
+                "review_required",
+                f"存在结果未知的步骤（{names}），请先核对再继续代办。")
         pending = [s for s in task["steps"] if s["status"] == "pending"]
         if not pending:
             raise TaskStepError("nothing_to_run", "没有待执行的步骤。")
         stopped = None
-        for step in pending:
-            if step["external"]:
-                stopped = "external_confirmation_required"
-                self.store.set_task_status(
-                    user_id, task_id, "waiting_user",
-                    detail="外发/正式提交步骤需单独确认，已停在等待用户")
-                break
-            try:
-                self.run_step(user_id, task_id, step["step_id"])
-            except TaskStepError as exc:
-                stopped = exc.code
-                break
-            except TaskStoreError:
-                stopped = "task_not_runnable"
-                break
+        _enter_active(user_id, task_id)
+        try:
+            for step in pending:
+                # 外发步骤先停：无论是否在授权范围都要单独确认，不自动执行
+                if step["external"]:
+                    stopped = "external_confirmation_required"
+                    try:
+                        self.store.set_task_status(
+                            user_id, task_id, "waiting_user",
+                            detail="外发/正式提交步骤需单独确认，已停在等待用户",
+                            expect=("ready", "running"))
+                    except TaskStoreError:
+                        pass
+                    break
+                # 授权范围过滤（服务端强制，前端填写不能绕过）
+                if not _step_authorized(step, scope):
+                    stopped = "step_out_of_scope"
+                    self.store.set_task_status(
+                        user_id, task_id, "waiting_user",
+                        detail=(f"步骤「{step['name']}」不在授权范围内，未执行；"
+                                "请补充授权范围后再代办"),
+                        expect=("ready", "running"))
+                    break
+                try:
+                    self.run_step(user_id, task_id, step["step_id"])
+                except TaskStepError as exc:
+                    stopped = exc.code
+                    break
+                except TaskStoreError:
+                    stopped = "task_not_runnable"
+                    break
+                # 按完整顺序：本步未 done（failed/unknown）即停，不继续后续步骤
+                latest = self.store.get_step(user_id, task_id, step["step_id"])
+                if latest is None or latest["status"] != "done":
+                    stopped = "step_" + (latest["status"] if latest else "missing")
+                    break
+                # 用户中途暂停/接管：保留状态并停止
+                current = self.store.get_task(user_id, task_id)
+                if current is None or current["status"] in ("suspended",):
+                    stopped = "task_paused"
+                    break
+        finally:
+            _leave_active(user_id, task_id)
         final = self.store.get_task(user_id, task_id)
         assert final is not None
         if stopped:

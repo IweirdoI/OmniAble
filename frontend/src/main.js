@@ -503,6 +503,32 @@ createApp({
       return fields
     }
 
+    // 授权范围预填：按服务端模板填入计划步骤名（用户可增删；外发步骤仍
+    // 需单独确认）。避免手写范围与步骤名不匹配导致代办被拒。
+    const taskTemplates = ref(null)
+    let scopeAutoFilled = ''
+    const loadTaskTemplates = async () => {
+      if (taskTemplates.value || !live.value) return taskTemplates.value
+      try {
+        const data = await requestApi('/agent/tasks/templates', {}, 30000)
+        taskTemplates.value = data.templates || {}
+      } catch {
+        taskTemplates.value = {}
+      }
+      return taskTemplates.value
+    }
+    const prefillScope = async () => {
+      if (taskForm.mode !== 'delegate') return
+      if (taskForm.scope.trim() && taskForm.scope !== scopeAutoFilled) return
+      const templates = await loadTaskTemplates()
+      const tpl = templates?.[taskForm.kind]
+      if (!tpl) return
+      const names = tpl.steps.filter((s) => !s.external).map((s) => s.name)
+      scopeAutoFilled = names.join(String.fromCharCode(10))
+      taskForm.scope = scopeAutoFilled
+    }
+    watch(() => [taskForm.mode, taskForm.kind], () => { prefillScope() })
+
     const parseScope = () => [...new Set(taskForm.scope
       .split(/\r?\n/)
       .map(item => item.trim())
@@ -1628,7 +1654,7 @@ createApp({
                   <label class="field-label" for="task-text">资料或通知原文（可选）</label>
                   <textarea id="task-text" data-testid="task-text" v-model="taskForm.text" :disabled="taskCreating" placeholder="粘贴通知原文或资料字段，每行一条"></textarea>
                   <label class="field-label" v-if="taskForm.mode === 'delegate'" for="task-scope">授权范围（每行一项，授权代办必填）</label>
-                  <textarea id="task-scope" v-if="taskForm.mode === 'delegate'" data-testid="task-scope" v-model="taskForm.scope" :disabled="taskCreating" placeholder="例如：生成日程草稿&#10;读取当前项目资料&#10;外发前单独确认"></textarea>
+                  <textarea id="task-scope" v-if="taskForm.mode === 'delegate'" data-testid="task-scope" v-model="taskForm.scope" :disabled="taskCreating" placeholder="逐行填写允许代办的步骤名（选中授权代办后自动填入计划步骤，可增删）"></textarea>
                   <label class="field-label" v-if="taskForm.kind === 'work_verify'" for="task-expected">预期字段（每行 字段名: 期望值）</label>
                   <textarea id="task-expected" v-if="taskForm.kind === 'work_verify'" data-testid="task-expected" v-model="taskForm.expected" :disabled="taskCreating" placeholder="订单号: A1024"></textarea>
                   <button class="secondary-button" data-testid="task-create-submit" type="button" :disabled="taskCreating || !live" @click="createTask">{{ taskCreating ? '创建中…' : '创建任务' }}</button>

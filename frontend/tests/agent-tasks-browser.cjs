@@ -107,20 +107,26 @@ const openTasks = async (page) => {
     await page.waitForFunction(() => true)
     check('draft supplement saved')
 
-    // 5b) 授权代办必须给范围，并在详情中可读；提交后详情重新拉取回执。
+    // 5b) 授权代办：范围按模板步骤自动预填、可在详情读取并持久化；
+    //     清空范围后创建会被拒绝（前端校验 + 服务端强制）。
     await page.getByTestId('task-back').click()
     await page.selectOption('#task-kind', 'life_schedule')
     await page.selectOption('#task-mode', 'delegate')
+    await page.waitForFunction(() => {
+      const el = document.getElementById('task-scope')
+      return el && el.value.includes('获取当前时间基准')
+    }, undefined, { timeout: 10000 })
     await page.fill('#task-goal', '授权代办日程')
     await page.fill('#task-text', '周五 10:00 发货')
+    await page.fill('#task-scope', '')
     await page.getByTestId('task-create-submit').click()
     await page.waitForSelector('[data-testid=task-notice]')
     assert.match(await page.getByTestId('task-notice').innerText(), /授权范围/)
-    await page.fill('#task-scope', '生成日程草稿\n外发前单独确认')
+    await page.fill('#task-scope', '获取当前时间基准\n整理日程草稿')
     await page.getByTestId('task-create-submit').click()
     await page.waitForSelector('[data-testid=task-authorization-scope]')
-    assert.match(await page.getByTestId('task-authorization-scope').innerText(), /生成日程草稿/)
-    check('delegation requires and persists authorization scope')
+    assert.match(await page.getByTestId('task-authorization-scope').innerText(), /整理日程草稿/)
+    check('delegation prefills, requires and persists authorization scope')
 
     // 5d) 代办一键执行：非外发步骤顺序完成，外发步骤停下等待单独确认
     await page.getByTestId('task-run-all').click()

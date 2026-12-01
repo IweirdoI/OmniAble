@@ -444,7 +444,7 @@ def test_run_all_executes_until_external_and_parks(stores):
     plan = build_plan("life_schedule", {"text": "周一 09:00 例会"})
     task = store.create_task("alice", kind="life_schedule", goal="整理日程",
                              mode="delegate", steps=plan,
-                             scope=["生成日程草稿"])
+                             scope=["获取当前时间基准", "整理日程草稿"])
     final = runner.run_all("alice", task["id"])
     statuses = {s["step_id"]: s["status"] for s in final["steps"]}
     assert statuses["collect"] == "done" and statuses["organize"] == "done"
@@ -463,7 +463,7 @@ def test_run_all_rejects_step_mode_and_terminal(stores):
         runner.run_all("alice", stepped["id"])
     assert exc.value.code == "not_delegate"
     delegated = store.create_task("alice", kind="life_schedule", goal="g",
-                                  mode="delegate", steps=plan, scope=["x"])
+                                  mode="delegate", steps=plan, scope=["整理日程草稿"])
     store.set_task_status("alice", delegated["id"], "completed")
     with pytest.raises(TaskStepError) as exc:
         runner.run_all("alice", delegated["id"])
@@ -475,7 +475,7 @@ def test_api_run_all_endpoint_with_scope():
         "user_id": "alice", "kind": "work_verify", "goal": "核验字段",
         "mode": "delegate",
         "payload": {"text": "订单号: A1024", "expected": {"订单号": "A1024"}},
-        "scope": ["提取字段", "核对字段"],
+        "scope": ["提取资料字段", "核对字段与预期"],
     }).json()["task"]
     run = client.post(f"/agent/tasks/alice/{created['id']}/run-all")
     assert run.status_code == 200
@@ -484,4 +484,107 @@ def test_api_run_all_endpoint_with_scope():
     assert statuses["parse"] == "done" and statuses["verify"] == "done"
     assert statuses["submit"] == "pending"
     assert task["stopped_reason"] == "external_confirmation_required"
+
+# ---------------------------------------------------------------------------
+# 三轮复审：授权范围过滤、unknown/失败即停、状态保留、recover 区分活跃
+# ---------------------------------------------------------------------------
+
+def _delegate_task(store, scope, *, kind="life_schedule", user="alice"):
+    plan = build_plan(kind, {"text": "周一 09:00 例会"})
+    return store.create_task(user, kind=kind, goal="g", mode="delegate",
+                             steps=plan, scope=scope)
+
+
+def test_run_all_rejects_empty_scope_without_executing(stores):
+    store, _ = stores
+    runner = TaskRunner(store)
+    task = _delegate_task(store, [])
+    with pytest.raises(TaskStepError) as exc:
+        runner.run_all("alice", task["id"])
+    assert exc.value.code == "scope_required"
+    assert "获取当前时间基准" in exc.value.message, "错误应列出待授权步骤"
+    statuses = {s["step_id"]: s["status"]
+                for s in store.get_task("alice", task["id"])["steps"]}
+    assert all(v == "pending" for v in statuses.values()), "空范围不得执行任何步骤"
+
+
+def test_run_all_stops_at_step_out_of_scope(stores):
+    store, _ = stores
+    runner = TaskRunner(store)
+    # 只授权第一步：第二步必须停住不执行
+    task = _delegate_task(store, ["获取当前时间基准"])
+    final = runner.run_all("alice", task["id"])
+    statuses = {s["step_id"]: s["status"] for s in final["steps"]}
+    assert statuses["collect"] == "done"
+    assert statuses["organize"] == "pending", "范围外步骤不得执行"
+    assert final["stopped_reason"] == "step_out_of_scope"
+    assert final["status"] == "waiting_user"
+
+
+def test_run_all_stops_when_step_fails(stores):
+    store, _ = stores
+    runner = TaskRunner(store)
+    # 第一步用不可用动作（web_fetch 开关未开）→ failed；后续不得执行
+    plan = [
+        {"step_id": "s1", "name": "联网步骤", "action": "web_fetch",
+         "args": {"url": "https://example.invalid"}},
+        {"step_id": "s2", "name": "整理日程草稿", "action": "local:schedule_draft",
+         "args": {"text": "周一"}},
+    ]
+    task = store.create_task("alice", kind="generic", goal="g", mode="delegate",
+                             steps=plan, scope=["联网步骤", "整理日程草稿"])
+    final = runner.run_all("alice", task["id"])
+    statuses = {s["step_id"]: s["status"] for s in final["steps"]}
+    assert statuses["s1"] == "failed"
+    assert statuses["s2"] == "pending", "前一步失败后不得继续"
+    assert final["stopped_reason"] == "step_failed"
+    assert final["status"] == "waiting_user"
+
+
+def test_run_all_stops_when_previous_step_unknown(stores):
+    store, _ = stores
+    runner = TaskRunner(store)
+    task = _delegate_task(store, ["获取当前时间基准", "整理日程草稿"])
+    # 模拟中断：第一步 unknown、任务停 waiting_user（未 passivate 的任务级 unknown）
+    store.mark_step_running("alice", task["id"], "collect")
+    store.finish_step("alice", task["id"], "collect", status="unknown",
+                      error_code="interrupted")
+    with pytest.raises(TaskStepError) as exc:
+        runner.run_all("alice", task["id"])
+    assert exc.value.code == "review_required"
+    assert "获取当前时间基准" in exc.value.message
+    statuses = {s["step_id"]: s["status"]
+                for s in store.get_task("alice", task["id"])["steps"]}
+    assert statuses["collect"] == "unknown", "unknown 不得被代办跳过或重发"
+    assert statuses["organize"] == "pending", "unknown 后不得继续后续步骤"
+
+
+def test_external_gate_preserves_suspended(stores):
+    store, _ = stores
+    runner = TaskRunner(store)
+    task = _delegate_task(store, ["写入日历"])
+    store.set_task_status("alice", task["id"], "suspended", detail="用户暂停")
+    with pytest.raises(TaskStepError):
+        runner.run_step("alice", task["id"], "push")
+    assert store.get_task("alice", task["id"])["status"] == "suspended",         "外发门控不得把已暂停覆盖为等待用户"
+
+
+def test_recover_skips_same_process_active_run(stores):
+    store, _ = stores
+    from src.agent.task_runner import _enter_active, _leave_active
+
+    task = _delegate_task(store, ["获取当前时间基准"])
+    store.mark_step_running("alice", task["id"], "collect")
+    # 同进程活跃执行中：recover 不得误伤
+    _enter_active("alice", task["id"])
+    try:
+        assert store.passivate_running(
+            "alice", skip_keys={("alice", task["id"])}) == []
+        assert store.get_task("alice", task["id"])["status"] == "running"
+    finally:
+        _leave_active("alice", task["id"])
+    # 进程重启后（活跃集合为空）：遗留 running → suspended/unknown
+    recovered = store.passivate_running("alice", skip_keys=set())
+    assert [t["id"] for t in recovered] == [task["id"]]
+    assert store.get_task("alice", task["id"])["status"] == "suspended"
 
