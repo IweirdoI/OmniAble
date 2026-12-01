@@ -55,6 +55,6 @@
 | TASK-047 | [P2][设计] 远程接待与现场设备协作 | 已完成 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/67 | 20261128-215520 |
 | TASK-048 | [P1] 将资料核验 Demo 接入 AgentArts 并留存部署证据 | 暂停 | Linnea | https://github.com/IweirdoI/OmniAble/issues/68 | 20261129-220357 |
 | TASK-049 | [P2][设计] 团队岗位资料共享、版本与撤销访问 | 已完成 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/69 | 20261128-215542 |
-| TASK-050 | [P0] 手机端发起任务、确认与接管 | 待开始 |  | https://github.com/IweirdoI/OmniAble/issues/70 | 20261126-175455 |
+| TASK-050 | [P0] 手机端发起任务、确认与接管 | 待审查 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/70 | 20261201-131147 |
 
 <!-- clerk:end tasks -->
