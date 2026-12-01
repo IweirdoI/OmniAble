@@ -1,10 +1,4 @@
 key,sha256,sealed_at,by,by_email
-<<<<<<< HEAD
-.clerk/data/relations.csv,6865ff6cabcbb0f724c224eab6319bf3099e9fb34c86266137e39c4e26961c9a,20261201-162148,HXFhappiness,204864123+HXFhappiness@users.noreply.github.com
-.clerk/data/tasks.csv,8d64ce612777939aab8bbace1ea71a55f18eb9f6d6746d4041fe023e147eb633,20261201-162148,HXFhappiness,204864123+HXFhappiness@users.noreply.github.com
-docs/TEAM_STATUS.md#tasks,ba2edb06977a3f22f90054d871cde896d0d039885fcc629438f667135c79297d,20261201-162148,HXFhappiness,204864123+HXFhappiness@users.noreply.github.com
-=======
 .clerk/data/relations.csv,6865ff6cabcbb0f724c224eab6319bf3099e9fb34c86266137e39c4e26961c9a,20261201-192848,Linnea,2312809203@qq.com
-.clerk/data/tasks.csv,4e7aa015f7291391b63affc67832318d1df58aefd435641d720f960f2870b4c9,20261201-195126,Linnea,2312809203@qq.com
-docs/TEAM_STATUS.md#tasks,22c95e50ab04361d40d746a8b083caab4d16a6341252bfe4987a8454408cf4a8,20261201-195129,Linnea,2312809203@qq.com
->>>>>>> origin/master
+.clerk/data/tasks.csv,54fc17bfef4d8fb23c2379f426a6c9ff388c9102d7c11ca36b653ef546d59814,20261201-200727,Linnea,2312809203@qq.com
+docs/TEAM_STATUS.md#tasks,db229d0693b93dab78748fde08e19d7b3684cfc60f722ca7a8edf5e451d19265,20261201-200731,Linnea,2312809203@qq.com
