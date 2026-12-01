@@ -267,14 +267,18 @@ class TaskRunner:
                  step: dict[str, Any]) -> dict[str, Any]:
         task = self.store.get_task(user_id, task_id)
         assert task is not None
-        running = self.store.mark_step_running(user_id, task_id, step["step_id"],
-                                               expected_step=step)
-        if running is None:
-            raise TaskStepError("step_not_found", "步骤不存在。")
-        # 仅在真正取得执行权后登记活跃：并发重复请求已在 claim 处被拒，
-        # 不得移除首个执行者的登记（复审：否则恢复流程误标结果未知）。
+        # TASK-042 复审：活跃登记必须先于步骤认领提交。若先认领后登记，
+        # “认领已提交、登记未写入”的窗口内 recover 会看到 running 任务却
+        # 不在 skip_keys 中，把仍在执行的步骤误标 unknown（原请求随后
+        # 因 claim_lost 回 409）。先登记后认领后，running 状态一出现就
+        # 一定伴随活跃登记；被拒的重复请求在 finally 中自减，不影响
+        # 首个执行者的计数。
         _enter_active(user_id, task_id)
         try:
+            running = self.store.mark_step_running(
+                user_id, task_id, step["step_id"], expected_step=step)
+            if running is None:
+                raise TaskStepError("step_not_found", "步骤不存在。")
             return self._execute_claimed(user_id, task_id, task, running)
         finally:
             _leave_active(user_id, task_id)

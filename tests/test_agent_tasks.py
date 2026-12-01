@@ -636,3 +636,33 @@ def test_rejected_duplicate_request_keeps_active_registry(stores):
     finally:
         _leave_active("alice", task["id"])
 
+
+def test_claim_boundary_recover_keeps_active_step_running(stores):
+    """步骤认领已提交的瞬间触发 recover，不得把仍在执行的步骤标 unknown。
+
+    复审实测边界：认领与活跃登记若分两步，中间窗口内 recover 会把任务
+    置 suspended/unknown，原请求随后因 claim_lost 回 409。修复后活跃登记
+    先于认领提交，该窗口内 recover 必须跳过（skip_keys 命中）。
+    """
+    store, _ = stores
+    from src.agent.task_runner import active_task_keys
+
+    task = _delegate_task(store, ["collect"])
+    original = store.mark_step_running
+    recovered_at_boundary = []
+
+    def claim_then_recover(*args, **kwargs):
+        result = original(*args, **kwargs)
+        # 认领事务已提交、执行尚未开始：此刻首个请求触发恢复扫描
+        recovered_at_boundary.append(
+            store.passivate_running("alice", skip_keys=active_task_keys()))
+        return result
+
+    store.mark_step_running = claim_then_recover
+    step = TaskRunner(store).run_step("alice", task["id"], "collect")
+    assert step["status"] == "done"
+    assert recovered_at_boundary == [[]], "认领边界上的 recover 不得误伤活跃步骤"
+    final = store.get_task("alice", task["id"])
+    assert final["status"] == "ready"
+    assert store.get_step("alice", task["id"], "collect")["status"] == "done"
+
