@@ -130,7 +130,7 @@ const consolidate = (page, userId) =>
     await page.getByTestId('forget-submit').click()
     const response = await responsePromise
     assert.equal(response.status(), 200)
-    assert.ok((await response.json()).deleted_ids.includes(deletedId))
+    assert.deepEqual((await response.json()).deleted_ids, [deletedId])
     await page.getByTestId('tab-library').click()
     await page.waitForFunction(() =>
       /还没有已保存的记忆|没有匹配的记忆/.test(document.querySelector('#memory-content')?.textContent) ||

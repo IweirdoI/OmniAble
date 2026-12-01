@@ -44,6 +44,7 @@ from src.core.mid_term import MidTermStats
 from src.core.short_term import ShortTermStats
 from src.ingestion.pipeline import IngestionPipeline
 from src.ingestion.staging_store import StagingStore
+from src.knowledge.memory_service.config import ID_MAX_LENGTH
 from src.knowledge.memory_service.create_memory import create_memory
 from src.knowledge.memory_service.delete_memory import delete_memory
 from src.knowledge.memory_service.memory_schema import (
@@ -62,6 +63,8 @@ from src.knowledge.memory_service.update_memory import update_memory
 
 
 logger = logging.getLogger(__name__)
+_FORGET_MEMORY_ID_PREFIX = "忘掉记忆 "
+_MEMORY_ID_TOKEN = re.compile(rf"[A-Za-z0-9_.:-]{{1,{ID_MAX_LENGTH}}}")
 
 
 @dataclass
@@ -1310,6 +1313,13 @@ class MemoryOrchestrator:
         （忘掉下载路径偏好等非敏感内容的解析入口）。
         """
 
+        exact_instruction = (instruction or "").lstrip()
+        if exact_instruction.startswith(_FORGET_MEMORY_ID_PREFIX):
+            memory_id = exact_instruction.removeprefix(_FORGET_MEMORY_ID_PREFIX).strip()
+            if _MEMORY_ID_TOKEN.fullmatch(memory_id) is None:
+                return []
+            return self._forget_exact_memory(user_id, memory_id)
+
         # 1. 敏感信息目标解析（原有：仅匹配脱敏索引）
         target_ids = self.security.forget(user_id, instruction)
         # 2. 普通记忆/偏好目标解析（新增）
@@ -1385,18 +1395,40 @@ class MemoryOrchestrator:
 
         return deleted
 
-    @staticmethod
+    def _forget_exact_memory(self, user_id: str, memory_id: str) -> list[str]:
+        """The workbench's single-record command matches an owned ID exactly."""
+        hit = self._milvus.get_by_id(memory_id)
+        if hit is not None:
+            if hit.get("user_id") != user_id:
+                return []
+            target = self._query_hit_to_memory_item(hit)
+        else:
+            recent = self.list_short_term(user_id, limit=100) + self.list_mid_term(user_id, limit=100)
+            target = next((item for item in recent if item.id == memory_id), None)
+        if target is None or not self._purge_memory(user_id, memory_id):
+            return []
+        pref_lookup = self._collect_pref_delete_keys([target])
+        if self._item_is_latest(target):
+            self._sync_pref_index_delete(user_id, memory_id, pref_lookup)
+        elif memory_id in pref_lookup:
+            index = getattr(self.preference, "index", None)
+            if index is not None and hasattr(index, "delete_history_version"):
+                pref_key, scope, scene_id = pref_lookup[memory_id]
+                index.delete_history_version(user_id, pref_key, target.version, scope, scene_id)
+        return [memory_id]
+
+    @classmethod
     def _collect_pref_delete_keys(
-        candidates: list[MemoryItem],
+        cls, candidates: list[MemoryItem],
     ) -> dict[str, tuple[str, str, str | None]]:
         """从候选偏好中提取 memory_id -> (preference_key, scope, scene_id)。"""
         lookup: dict[str, tuple[str, str, str | None]] = {}
         for cand in candidates:
             meta = cand.metadata or {}
-            pref_key = meta.get("preference_key")
+            pref_key = cls._metadata_field(meta, "preference_key")
             if not pref_key:
                 continue
-            scope = meta.get("scope", "scene")
+            scope = cls._metadata_field(meta, "scope") or "scene"
             scene_id = None if scope == "global" else (meta.get("scene_id") or cand.scene_id)
             lookup[cand.id] = (pref_key, scope, scene_id)
         return lookup
