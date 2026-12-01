@@ -74,6 +74,11 @@ def test_launcher_contains_recovery_branches():
     assert "恢复" in launcher
     # 断网运行环境：静态托管开关与数据目录落在包内/回退目录
     assert "OS_AGENT_SERVE_FRONTEND=1" in launcher
+    # 断网档（TASK-025）：启动即启用出站拒绝
+    assert "OS_AGENT_OFFLINE_MODE=1" in launcher
+    # 只读回退覆盖全部写路径：暂存库与偏好目录同样指向回退数据目录
+    assert "OS_AGENT_STAGING_DB=%DATA%" in launcher
+    assert "OS_AGENT_PREFERENCE_DIR=%DATA%" in launcher
 
 
 def test_bundle_manifest_lists_licenses_field(tmp_path):

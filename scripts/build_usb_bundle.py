@@ -89,10 +89,15 @@ if "%WRITABLE%"=="0" (
 rem 断网离线运行：本地模型/记忆后端按 configs\default.yaml 与环境变量
 set "OS_AGENT_DATA_ROOT=%DATA%"
 set "OS_AGENT_SERVE_FRONTEND=1"
+rem TASK-025 断网档：全部非回环出站在发起前拒绝（PR #88 复审项）
+set "OS_AGENT_OFFLINE_MODE=1"
 set "OS_AGENT_MEMORY_BACKEND=%OS_AGENT_MEMORY_BACKEND%"
 set "OS_AGENT_SESSIONS_DB=%DATA%\agent_sessions.db"
 set "OS_AGENT_RUNS_DB=%DATA%\agent_runs.db"
 set "OS_AGENT_TASKS_DB=%DATA%\agent_tasks.db"
+rem 只读回退需覆盖全部写路径：暂存库与偏好目录同样落到 DATA
+set "OS_AGENT_STAGING_DB=%DATA%\ingestion_staging.db"
+set "OS_AGENT_PREFERENCE_DIR=%DATA%\preferences"
 set "PYTHONPATH=%ROOT%"
 set "PYTHONUTF8=1"
 

@@ -60,8 +60,12 @@ def _create_staging_store(
             f"当前值为 {backend!r}"
         )
 
+    # TASK-026：U 盘只读介质回退——暂存库路径可由环境变量覆盖到可写目录
     configured_path = Path(
-        str(storage_config.get("staging_sqlite", "./data/ingestion_staging.db"))
+        os.getenv(
+            "OS_AGENT_STAGING_DB",
+            str(storage_config.get("staging_sqlite", "./data/ingestion_staging.db")),
+        )
     ).expanduser()
     db_path = (
         configured_path
@@ -219,7 +223,11 @@ def create_orchestrator() -> MemoryOrchestrator:
     # 复用上方为固化创建的同一客户端，避免重复初始化。
     preference_cfg = config.get("preference", {}) or {}
     pref_llm_cfg = preference_cfg.get("llm", {}) or {}
-    storage_dir = preference_cfg.get("storage_dir", "./data/preferences")
+    # TASK-026：U 盘只读介质回退——偏好目录可由环境变量覆盖到可写目录
+    storage_dir = os.getenv(
+        "OS_AGENT_PREFERENCE_DIR",
+        preference_cfg.get("storage_dir", "./data/preferences"),
+    )
     pref_storage = Path(str(storage_dir)).expanduser()
     if not pref_storage.is_absolute():
         pref_storage = project_root / pref_storage
