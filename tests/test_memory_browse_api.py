@@ -9,12 +9,13 @@ API 部分验收口径：
   - items 无 embedding；content 为入库时已脱敏文本
   - 删除后刷新立即一致；匹配总数超浏览上限报 400（不静默漏数）
 
-说明：InMemory 后端验证契约与接线；pymilvus / 麒麟 transport 的分页稳定性
-以真实后端实测为准（TASK-007 环境），不据本地推断。
+默认使用 InMemory。Windows 已安装 Milvus Lite 时，设置
+OS_AGENT_TEST_MILVUS_BROWSE=1，以独立的临时文件库复验同一套 API 契约。
 """
 
 from __future__ import annotations
 
+import os
 import tempfile
 
 import pytest
@@ -22,12 +23,23 @@ from fastapi.testclient import TestClient
 
 from api.server import app, orchestrator
 from src.knowledge.memory_service.in_memory_client import InMemoryMilvusClient
+from src.knowledge.memory_service.milvus_client import MilvusClient
 
 client = TestClient(app)
 
 
-def setup_function() -> None:
-    orchestrator._milvus = InMemoryMilvusClient()
+@pytest.fixture(autouse=True)
+def memory_backend(tmp_path, monkeypatch):
+    if os.environ.get("OS_AGENT_TEST_MILVUS_BROWSE") == "1":
+        backend = MilvusClient(uri=str(tmp_path / "memory_browse.db"), vector_dim=48)
+    else:
+        backend = InMemoryMilvusClient()
+    monkeypatch.setattr(orchestrator, "_milvus", backend)
+    try:
+        yield
+    finally:
+        if isinstance(backend, MilvusClient) and backend.client is not None:
+            backend.client.close()
 
 
 def _insert(
@@ -178,6 +190,55 @@ def test_browse_cross_user_isolation_and_detail_404() -> None:
     assert leaked.status_code == 404
     missing = client.get("/memories/user_a/does-not-exist")
     assert missing.status_code == 404
+
+
+def test_browse_forget_uses_exact_owned_id_without_text_fallback() -> None:
+    _insert("sample-1", user_id="exact_owner", content="sample 会议纪要")
+    _insert("sample-2", user_id="exact_owner", content="sample 项目计划")
+    _insert("sample-3", user_id="exact_other", content="sample 另一用户记录")
+
+    for unavailable_id in ("sample-3", "sample-unknown", "sample-1 或 sample-2"):
+        rejected = client.post("/forget", json={
+            "user_id": "exact_owner", "instruction": f"忘掉记忆 {unavailable_id}",
+        })
+        assert rejected.status_code == 200
+        assert rejected.json()["deleted_ids"] == []
+
+    response = client.post("/forget", json={
+        "user_id": "exact_owner", "instruction": "忘掉记忆 sample-1",
+    })
+    assert response.status_code == 200
+    assert response.json()["deleted_ids"] == ["sample-1"]
+    assert client.get("/memories/exact_owner/sample-1").status_code == 404
+    assert client.get("/memories/exact_owner/sample-2").status_code == 200
+    assert client.get("/memories/exact_other/sample-3").status_code == 200
+
+
+def test_browse_forget_superseded_preference_preserves_current_index(tmp_path, monkeypatch) -> None:
+    from src.preference.version_index import PreferenceVersionIndex
+
+    index = PreferenceVersionIndex(tmp_path)
+    monkeypatch.setattr(orchestrator.preference, "index", index)
+    user_id = "exact_preference"
+    key = "habit.format"
+    for version, value in enumerate(("表格", "列表"), start=1):
+        memory_id = f"sample-preference-{version}"
+        index.apply_value(user_id, key, value, scope="global", persist=True)
+        orchestrator._milvus.insert(memory_id, value, [0.1] * 48, {
+            "user_id": user_id, "memory_type": "preference", "source": "manual",
+            "preference_key": key, "scope": "global",
+            "is_latest": version == 2, "version": version,
+        })
+
+    result = client.post("/forget", json={"user_id": user_id, "instruction": "忘掉记忆 sample-preference-1"})
+    assert result.status_code == 200
+    assert result.json()["deleted_ids"] == ["sample-preference-1"]
+    assert client.get(f"/memories/{user_id}/sample-preference-1").status_code == 404
+    assert client.get(f"/memories/{user_id}/sample-preference-2").status_code == 200
+    persisted = PreferenceVersionIndex(tmp_path).get_record(user_id, key, scope="global")
+    assert persisted is not None
+    assert persisted.value == "列表"
+    assert [item.version for item in persisted.versions] == [2]
 
 
 def test_browse_offset_beyond_total_returns_empty_page() -> None:
