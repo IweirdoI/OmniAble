@@ -35,7 +35,7 @@
 | TASK-027 | [P1] 建立可被语音、键盘和读屏调用的桌面命令 | 待审查 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/35 | 20261129-014230 |
 | TASK-028 | [P1] 实现普通话离线语音操控与可打断反馈 | 待开始 |  | https://github.com/IweirdoI/mokoa-windows/issues/36 | 20261122-204455 |
 | TASK-029 | [P1] 录制一次操作并生成可编辑的参数化流程 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/37 | 20261130-000853 |
-| TASK-030 | [P1] 按模板批量录入并核对每行提交结果 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/38 | 20261130-233604 |
+| TASK-030 | [P1] 按模板批量录入并核对每行提交结果 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/38 | 20261201-155321 |
 | TASK-031 | [P1] 实现本地定时任务与错过执行的处理 | 待审查 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/39 | 20261127-213533 |
 | TASK-032 | [P2] 实现只读代码解析插件与可追溯依赖图 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/40 | 20261126-230916 |
 | TASK-033 | [P2] 把 AI 代码解释与依赖图联动到源码 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/41 | 20261130-000855 |
@@ -47,7 +47,7 @@
 | TASK-039 | [P2] 修复空白图片无说明时接入接口返回 500 | 已完成 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/49 | 20261125-085204 |
 | TASK-040 | [P1] 制定 AgentArts 参赛适配方案并登记设计文档 | 已完成 | Linnea | https://github.com/IweirdoI/mokoa-windows/issues/51 | 20261124-001937 |
 | TASK-041 | [P0] 提供内置订单核验练习资料 | 已完成 | Linnea | https://github.com/IweirdoI/OmniAble/issues/61 | 20261126-174329 |
-| TASK-042 | [P0] 通用任务入口、分步协作与授权代办 | 待审查 | HXFhappiness | https://github.com/IweirdoI/OmniAble/issues/62 | 20261130-233601 |
+| TASK-042 | [P0] 通用任务入口、分步协作与授权代办 | 待审查 | HXFhappiness | https://github.com/IweirdoI/OmniAble/issues/62 | 20261201-155329 |
 | TASK-043 | [P1] 工作样例：可读屏的字段核验与提交前差异核对 | 已完成 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/63 | 20261128-132406 |
 | TASK-044 | [P1] 设计并实现字幕纠错到业务确认 | 已完成 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/64 | 20261128-132417 |
 | TASK-045 | [P1] 实现可审核的对外文字与语音表达 | 已完成 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/65 | 20261128-132419 |
@@ -55,6 +55,6 @@
 | TASK-047 | [P2][设计] 远程接待与现场设备协作 | 已完成 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/67 | 20261128-215520 |
 | TASK-048 | [P1] 将资料核验 Demo 接入 AgentArts 并留存部署证据 | 暂停 | Linnea | https://github.com/IweirdoI/OmniAble/issues/68 | 20261129-220357 |
 | TASK-049 | [P2][设计] 团队岗位资料共享、版本与撤销访问 | 已完成 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/69 | 20261128-215542 |
-| TASK-050 | [P0] 手机端发起任务、确认与接管 | 待审查 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/70 | 20261201-131147 |
+| TASK-050 | [P0] 手机端发起任务、确认与接管 | 待审查 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/70 | 20261201-155324 |
 
 <!-- clerk:end tasks -->
