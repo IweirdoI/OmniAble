@@ -275,7 +275,10 @@ class PluginHost:
                  plugins_dir: str | Path | None = None,
                  trust_store=None, project_root: str | None = None,
                  runner_timeout: float = DEFAULT_TIMEOUT,
-                 allow_trusted_python: bool = False) -> None:
+                 allow_trusted_python: bool = False,
+                 allow_trusted_stdio: bool = False) -> None:
+        if allow_trusted_python and allow_trusted_stdio:
+            raise ValueError("开发执行后端只能显式选择一个。")
         root = Path(project_root) if project_root else Path.cwd()
         self.plugins_dir = Path(plugins_dir) if plugins_dir else root / DEFAULT_PLUGINS_DIR
         self.plugins_dir.mkdir(parents=True, exist_ok=True)
@@ -291,6 +294,8 @@ class PluginHost:
         self.trust_store = trust_store
         self.runner_timeout = runner_timeout
         self._allow_trusted_python = allow_trusted_python
+        self._allow_trusted_stdio = allow_trusted_stdio
+        self._stdio_providers: dict[str, Any] = {}
         self._registered: dict[str, list[str]] = {}  # plugin_id -> 已注册动作名
         if allow_trusted_python:
             self._restore_actions()
@@ -589,6 +594,32 @@ class PluginHost:
 
     # -- 动作注册（统一目录） -------------------------------------------------
 
+    def register_stdio_provider(self, provider, actions: list[Action]) -> None:
+        """仅显式获准的本地开发服务；不改变默认执行关闭策略。"""
+        if not self._allow_trusted_stdio:
+            raise PluginHostError(EXECUTION_UNAVAILABLE)
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM installed WHERE plugin_id=?",
+                                     (provider.plugin_id,)).fetchone()
+            if (not row or not row["enabled"] or row["version"] != provider.version
+                    or provider.plugin_id in self._registered):
+                raise PluginHostError("插件已停用、版本不符或已有执行提供者。")
+            names = []
+            try:
+                for action in actions:
+                    register_action(action)
+                    names.append(action.name)
+            except Exception:
+                for name in names:
+                    unregister_action(name)
+                raise
+            self._registered[provider.plugin_id] = names
+            self._stdio_providers[provider.plugin_id] = provider
+
+    def detach_stdio_provider(self, provider) -> None:
+        if self._stdio_providers.get(provider.plugin_id) is provider:
+            self._unregister_actions(provider.plugin_id)
+
     def _register_actions_from_manifest(self, plugin_id: str,
                                         manifest: dict[str, Any]) -> None:
         if not self._allow_trusted_python:
@@ -617,6 +648,9 @@ class PluginHost:
         self._register_actions_from_manifest(plugin_id, package.manifest)
 
     def _unregister_actions(self, plugin_id: str) -> None:
+        provider = self._stdio_providers.pop(plugin_id, None)
+        if provider is not None:
+            provider.stop()
         for name in self._registered.pop(plugin_id, []):
             unregister_action(name)
 
