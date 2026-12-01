@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -91,6 +92,15 @@ metadata 的特殊性：注意列表中包含 metadata（JSON类型）。
         self.uri = uri
         self.collection = collection
         self._generation = 0  # TASK-007：写代计数（池缓存失效）
+        # TASK-007 复审：Milvus Lite 逐条写入会累积未 flush 的 growing
+        # segments，检索须逐段扫描——实测 1,000 条未 flush 时 search
+        # P50≈123ms，每 64 条 flush 后≈17ms（单次 flush 约 50ms）。
+        # 仅对本地 lite（.db 文件）默认开启；服务端 Milvus 自带后台
+        # flush/compaction，强加同步 flush 反而拖慢写入。0 表示关闭。
+        is_lite = not str(uri).lower().startswith(("http://", "https://"))
+        default_every = "64" if is_lite else "0"
+        self._flush_every = int(os.getenv("OS_AGENT_MILVUS_FLUSH_EVERY", default_every))
+        self._pending_writes = 0
         self.vector_dim = vector_dim
         self.client = client
         # 连接延迟到首次实际操作时进行，避免 Milvus 不可达时整个服务起不来（#4）。
@@ -139,12 +149,33 @@ metadata 的特殊性：注意列表中包含 metadata（JSON类型）。
         row = self._build_row(memory_id, content, embedding, metadata)
         self.client.insert(collection_name=self.collection, data=[row])
         self._generation += 1
+        self._after_write()
         return True
 
     @property
     def generation(self) -> int:
         """写代计数：任何写操作递增，供上层只读缓存（词面候选池）失效。"""
         return self._generation
+
+    def _after_write(self) -> None:
+        """按写入次数定期 flush，避免 growing segment 堆积拖慢检索。
+
+        Milvus Lite 的检索会扫描所有未 flush 段；flush 后段转 sealed，
+        检索走索引/批量路径。flush 失败不影响写入语义（数据仍可查），
+        因此仅吞掉异常并在下次累计后重试。
+        """
+        every = self._flush_every
+        if every <= 0:
+            return
+        self._pending_writes += 1
+        if self._pending_writes < every:
+            return
+        try:
+            self.client.flush(collection_name=self.collection)
+        except Exception:  # noqa: BLE001 - 性能优化，不改变写入结果
+            pass
+        finally:
+            self._pending_writes = 0
 
     def search(
         self,
@@ -325,6 +356,7 @@ metadata 的特殊性：注意列表中包含 metadata（JSON类型）。
 
         self.client.upsert(collection_name=self.collection, data=[updated])
         self._generation += 1
+        self._after_write()
         return True
 
     '''两个delete里，以及其他里面的collection是指明某张表'''
@@ -347,6 +379,8 @@ metadata 的特殊性：注意列表中包含 metadata（JSON类型）。
             collection_name=self.collection,
             filter=f'memory_id == "{self._escape(memory_id)}"',
         )
+        # TASK-007 复审：硬删除同样递增写代——否则词面候选池缓存返回旧记录
+        self._generation += 1
         return True
 
     def delete_by_filters(self, filters: dict[str, Any], soft: bool = True) -> list[str]:

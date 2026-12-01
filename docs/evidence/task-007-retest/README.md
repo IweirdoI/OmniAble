@@ -11,7 +11,7 @@ memory 后端预热 P95 537.9ms、Milvus Lite 预热 P95 962.7ms——均超 500
 阶段探针显示三大头：编码约 440ms、重排约 260ms、Milvus Lite 词面查库约
 310ms（1,000 条规模语料）。
 
-## 本轮优化（commit 待填；分支 `hxf/task-007-perf`）
+## 本轮优化（分支 `hxf/task-007-perf`）
 
 1. **词面候选池只读缓存**（`src/core/orchestrator.py::_candidate_pool`）
    - 1,000 条规模语料此前**每个查询都全量扫库**（`search(None, top_k=10_000)`）；
@@ -69,6 +69,61 @@ memory 后端预热 P95 537.9ms、Milvus Lite 预热 P95 962.7ms——均超 500
 （1,000 行规模、lite 引擎固定成本，非本轮可调参数），加上长尾重排/词面
 匹配叠加。
 
+## 二轮整改（PR 复审，2026-12-01 补测）
+
+复审提出三项：硬删除后词面候选池仍返回旧记录；Milvus Lite P95 757.02ms
+超 500ms；候选上限调整后缺同口径 Recall@5。逐项处理：
+
+### 1. 硬删除使词面候选池缓存失效
+
+`MilvusClient.delete(soft=False)` 漏递增写代计数，候选池键（过滤签名 +
+generation）不变而命中旧数据。已补 `_generation += 1`，并加两条回归：
+`test_hard_delete_invalidates_candidate_pool_cache`（合成数据复现：删除后
+池为空）、`test_milvus_hard_delete_bumps_generation`。
+
+### 2. Milvus Lite P95：定位到 growing segment 堆积并修复
+
+根因不是检索参数，而是 Milvus Lite 逐条 insert 后**未 flush 的 growing
+segments 需逐段扫描**。隔离实测（1,000 行、同机、同一查询）：
+
+| 策略 | 播种耗时 | 检索 P50 / P95 |
+| --- | ---: | ---: |
+| 不 flush | 2.46 s | 122.75 / 144.72 ms |
+| 每 256 条 flush | 3.04 s | 44.41 / 58.67 ms |
+| 每 128 条 flush | 3.08 s | 23.49 / 28.28 ms |
+| **每 64 条 flush（默认）** | **3.32 s** | **16.79 / 19.88 ms** |
+
+实现：`MilvusClient._after_write` 每累计 64 次 insert/upsert 调一次
+`flush`（单次约 50ms，均摊约 1ms/条；失败不影响写入语义）。仅本地 Lite
+默认开启，服务端 Milvus 保持 0（自带后台 flush/compaction）；
+`OS_AGENT_MILVUS_FLUSH_EVERY` 可覆盖，0 关闭。
+
+同一脚本同口径复测（`--scale 1000 --reps 30 --seed 42`，450 次采样）：
+
+| 指标 | 二轮前（757.02ms 版） | 本轮 | 变化 |
+| --- | ---: | ---: | ---: |
+| **完整 recall P95** | **757.02 ms** | **368.53 ms** | **-51.3%** |
+| 完整 recall P50 | 487.76 ms | 211.35 ms | -56.7% |
+| vector_search P50 / P95 | 199.82 / 230.86 | 26.72 / 31.47 | **-87%** |
+| lexical_fetch P50 / P95 | 22.04 / 25.93 | 23.09 / 30.84 | 持平 |
+| rerank P50 / P95 | 117.07 / 141.48 | 108.01 / 128.41 | 持平略降 |
+
+报告：`milvus-lite-flush-reps30.json`。**Milvus Lite 完整 recall P95
+368.53ms ≤ 500ms 验收口径。**
+
+### 3. 候选上限调参后的同口径 Recall@5
+
+`scripts/task007_recall5_check.py`：固定金标 + 1,000 条规模语料、同一
+BGE-M3 编码与完整 recall 链路，仅切换 `LEXICAL_HIT_LIMIT`：
+
+| 配置 | Recall@5 | Hit@1 |
+| --- | ---: | ---: |
+| cap=40（默认） | 0.9 | 0.9 |
+| cap=10000（不限） | 0.9 | 0.9 |
+
+口径一致（不降召回）：**True**。报告
+`benchmarks/results/task007_recall5_check_20261201-201037.json`。
+
 ## 结论与遗留
 
 - memory 后端：P95 355.01ms ≤ 500ms ✓；主要收益来自词面命中上限
@@ -76,8 +131,9 @@ memory 后端预热 P95 537.9ms、Milvus Lite 预热 P95 962.7ms——均超 500
 - 编码侧：查询向量 LRU 已生效（编码 P50≈0.04ms，P95 为冷启动首条）；
   冷启动单查询编码仍约 200-440ms，未做模型级优化（ONNX/量化属后续可选项，
   本轮不动模型与金标）。
-- Milvus Lite：P95 757.02ms，较基线 -41.8%，**未达 500ms**。瓶颈已定位为
-  lite 引擎向量检索约 200ms/查询（两版本一致）；后续达标路径为服务端
-  Milvus 或真机（麒麟/pymilvus 持久化）环境复测，与本轮优化不冲突。
+- Milvus Lite：二轮整改后 P95 **368.53ms**（原 757.02ms，-51.3%），
+  **达到 ≤500ms 验收口径**。瓶颈不是 lite 引擎固定成本，而是逐条写入
+  未 flush 的 growing segment 堆积；自动 flush 后 vector_search 由
+  ~200ms 降至 ~27ms。服务端 Milvus 不受该路径影响（默认不启用）。
 - 金标未改：Recall@5 等语义指标口径与 TASK-038 证据一致（本轮脚本未重算
   金标召回，仅测延迟；回归测试保证相关性过滤行为不变）。

@@ -119,3 +119,108 @@ def test_candidate_pool_ttl_expiry_triggers_refresh(monkeypatch):
     owner._candidate_pool({"user_id": "u1"})
     assert owner._milvus.calls == 2, "TTL 过期后重新读取"
 
+# ---------------------------------------------------------------------------
+# 硬删除必须使词面候选池缓存失效（复审：合成数据复现旧记录残留）
+# ---------------------------------------------------------------------------
+
+def test_hard_delete_invalidates_candidate_pool_cache():
+    from src.knowledge.memory_service.in_memory_client import InMemoryMilvusClient
+    owner = _pool_owner()
+    owner._milvus = InMemoryMilvusClient()
+    owner._milvus.insert("m1", "项目部署 检查", [0.1] * 48, {"user_id": "u1"})
+    filters = {"user_id": "u1"}
+    assert len(owner._candidate_pool(filters)) == 1
+    owner._milvus.delete("m1", soft=False)  # 硬删除
+    assert owner._candidate_pool(filters) == [], "硬删除后缓存必须失效，不得返回旧记录"
+
+
+def test_milvus_hard_delete_bumps_generation():
+    from src.knowledge.memory_service.milvus_client import MilvusClient
+    client = MilvusClient.__new__(MilvusClient)
+    client.client = type("F", (), {"delete": lambda self, **kwargs: None})()
+    client.collection = "c"
+    client.uri = "memory://unit"
+    client._generation = 3
+    import src.knowledge.memory_service.milvus_client as mod
+    original_ensure = mod.MilvusClient._ensure_connected
+    original_get = mod.MilvusClient.get_by_id
+    mod.MilvusClient._ensure_connected = lambda self: None
+    mod.MilvusClient.get_by_id = lambda self, mid, include_embedding=False: {"memory_id": mid}
+    try:
+        assert client.delete("m1", soft=False) is True
+        assert client.generation == 4, "硬删除必须递增写代计数"
+    finally:
+        mod.MilvusClient._ensure_connected = original_ensure
+        mod.MilvusClient.get_by_id = original_get
+
+
+# ---------------------------------------------------------------------------
+# Milvus Lite growing segment 控制：每 N 次写入自动 flush
+# （复审：lite P95 超预算；实测未 flush 时检索 123ms，flush 后 17ms）
+# ---------------------------------------------------------------------------
+
+class _FlushRecorder:
+    def __init__(self):
+        self.flushes: list[str] = []
+
+    def insert(self, **_kwargs):
+        return None
+
+    def upsert(self, **_kwargs):
+        return None
+
+    def flush(self, collection_name):
+        self.flushes.append(collection_name)
+
+
+def _flush_client(every: int) -> tuple[object, _FlushRecorder]:
+    from src.knowledge.memory_service.milvus_client import MilvusClient
+    client = MilvusClient.__new__(MilvusClient)
+    recorder = _FlushRecorder()
+    client.client = recorder
+    client.collection = "c"
+    client.uri = "memory://unit"
+    client._generation = 0
+    client._flush_every = every
+    client._pending_writes = 0
+    client._ensure_connected = lambda: None
+    client._build_row = lambda *args, **kwargs: {}
+    return client, recorder
+
+
+def test_milvus_flushes_every_n_writes():
+    client, recorder = _flush_client(3)
+    for i in range(2):
+        client.insert(f"m{i}", "内容", [0.1], {"user_id": "u1"})
+    assert recorder.flushes == [], "未达阈值不 flush"
+    client.insert("m2", "内容", [0.1], {"user_id": "u1"})
+    assert recorder.flushes == ["c"], "第 3 次写入触发 flush"
+    client.insert("m3", "内容", [0.1], {"user_id": "u1"})
+    assert recorder.flushes == ["c"], "flush 后重新累计"
+
+
+def test_milvus_flush_policy_disabled_and_failure_tolerated():
+    client, recorder = _flush_client(0)
+    for i in range(10):
+        client.insert(f"m{i}", "内容", [0.1], {"user_id": "u1"})
+    assert recorder.flushes == [], "0 表示关闭自动 flush"
+
+    client, recorder = _flush_client(1)
+
+    def boom(collection_name):
+        raise RuntimeError("flush unavailable")
+
+    recorder.flush = boom
+    client.insert("m1", "内容", [0.1], {"user_id": "u1"})
+    # flush 失败不得影响写入结果，且不阻塞下一次写入
+    assert client._pending_writes == 0
+    client.get_by_id = lambda mid, include_embedding=False: {"memory_id": mid}
+    client.update("m1", {"content": "新内容"})
+
+
+def test_milvus_update_also_counts_toward_flush():
+    client, recorder = _flush_client(1)
+    client.get_by_id = lambda mid, include_embedding=False: {"memory_id": mid}
+    client.update("m1", {"content": "新内容"})
+    assert recorder.flushes == ["c"], "upsert 同样产生 growing segment，需计数"
+
