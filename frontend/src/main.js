@@ -14,6 +14,7 @@ import './plugins.css'
 import { createMemorySync, memoryPanels } from './memory-sync.js'
 import { createSessionRail } from './session-rail.js'
 import { createTaskBoard, STEP_LABELS, TASK_STATUS_LABELS, MODE_LABELS } from './agent-tasks.js'
+import { createMemoryBrowser, MEMORY_TYPES, MEMORY_SOURCES } from './memory-browse.js'
 import { createCommandCatalog, createAnnouncer } from './command-catalog.js'
 import { createScanController } from './scan-navigation.js'
 import { pluginCatalog, pluginCapabilityLabels, filterPlugins, loadInstalledPluginIds, saveInstalledPluginIds } from './plugin-catalog.js'
@@ -341,6 +342,7 @@ createApp({
       ['ingestion', '接入'],
       ['preferences', '偏好'],
       ['memories', '记忆'],
+      ['library', '记忆库'],
       ['forget', '遗忘'],
     ]
 
@@ -454,7 +456,7 @@ createApp({
     const loadSessions = () => sessionRail.load(user.value.trim())
     const loadMoreSessions = () => sessionRail.load(user.value.trim(), { offset: sessions.items.length })
 
-    // TASK-042 二轮：通用任务入口。列表/创建/详情/步骤/授权/暂停接管全走
+// TASK-042 二轮：通用任务入口。列表/创建/详情/步骤/授权/暂停接管全走
     // agent-tasks.js（操作号守卫）；409 门控拒绝如实展示，不伪造成功。
     const tasks = reactive({ status: 'idle', items: [], total: 0, error: null, updatedAt: null, detail: null })
     const taskBoard = createTaskBoard(tasks, (path, options) => requestApi(path, options), now)
@@ -671,6 +673,53 @@ createApp({
       }
     }
 
+    // TASK-014：已保存记忆浏览（只读分页/筛选），独立于本轮召回。
+    const memoryBrowse = reactive({ status: 'idle', items: [], total: 0, offset: 0,
+                                    error: null, updatedAt: null, detail: null })
+    const memoryBrowser = createMemoryBrowser(
+      memoryBrowse, (path, options) => requestApi(path, options), now)
+    const libraryFilters = reactive({ memory_type: '', source: '', scene_id: '', include_superseded: false })
+    const memoryTypeOptions = MEMORY_TYPES
+    const memorySourceOptions = MEMORY_SOURCES
+    const libraryFiltersActive = computed(() =>
+      !!(libraryFilters.memory_type || libraryFilters.source || libraryFilters.scene_id
+         || libraryFilters.include_superseded))
+    const loadLibrary = () => {
+      if (!live.value) return Promise.resolve(false)
+      return memoryBrowser.load(user.value.trim(), { ...libraryFilters })
+    }
+    const loadMoreLibrary = () => memoryBrowser.loadMore(user.value.trim(), { ...libraryFilters })
+    const setLibraryFilter = async (key, value) => {
+      libraryFilters[key] = value
+      memoryBrowser.reset()
+      await loadLibrary()
+    }
+    const openLibraryDetail = async (item) => {
+      try {
+        await memoryBrowser.openDetail(user.value.trim(), item.id)
+      } catch (error) {
+        tell(`记忆详情读取失败：${error.message}`)
+      }
+    }
+    const closeLibraryDetail = () => memoryBrowser.closeDetail()
+    const invalidateLibrary = () => {
+      memoryBrowser.reset()
+      if (activeTab.value === 'library') loadLibrary()
+    }
+    const libraryTime = (iso) => {
+      const date = new Date(iso)
+      return Number.isNaN(date.getTime()) ? '' :
+        new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit',
+                                            hour: '2-digit', minute: '2-digit' }).format(date)
+    }
+    // 记忆库懒加载：首次进入 tab、切换用户（reset 后回到 idle）或连接成功时
+    // 若正停留在记忆库都触发加载——避免切用户后停留在空面板。
+    watch([activeTab, () => user.value, live], () => {
+      if (activeTab.value === 'library' && live.value && memoryBrowse.status === 'idle') {
+        loadLibrary()
+      }
+    })
+
     const clearLiveSession = () => {
       agentHistory.value = []
       sessionKey.value++
@@ -755,6 +804,7 @@ createApp({
         live.value = false
         memorySync.reset()
         sessionRail.reset()
+        memoryBrowser.reset()
         memories.value = [...demoMemories]
         messages.value = [greeting()]
         agentHistory.value = []
@@ -882,6 +932,7 @@ createApp({
             if (event.reset_history) {
               messages.value = []
               memorySync.reset()
+              invalidateLibrary()
               loadSessions()
             }
             renderNow(assistantMsg)
@@ -975,6 +1026,7 @@ createApp({
         memories.value = memories.value.filter((item) => !deleted.has(item.id))
         pushEvent('forget', '执行安全遗忘', `${result.count} 条记忆已删除`)
         loadSessions()
+        invalidateLibrary()
         memorySync.reset()
         const refreshed = await loadDashboard({ quiet: true })
         tell(refreshed ? '遗忘已处理，记忆数据已刷新' : '遗忘已处理，部分记忆数据未能刷新')
@@ -1020,6 +1072,7 @@ createApp({
       taskDraftNote.value = ''
       taskBusy.value = false
       taskCreating.value = false
+      memoryBrowser.reset()
       messages.value = [greeting()]
       memories.value = []
       events.value = []
@@ -1348,6 +1401,9 @@ createApp({
       stopMessage, runLabels, stageLabels, useMemory, saveMemory, newChat,
       sessions, activeSessionId, activeSession, openingSession, deletingSession,
       openSession, deleteSession, loadSessions, loadMoreSessions,
+      memoryBrowse, memoryTypeOptions, memorySourceOptions, libraryFilters,
+      libraryFiltersActive, loadLibrary, loadMoreLibrary, setLibraryFilter,
+      openLibraryDetail, closeLibraryDetail, libraryTime,
       user, userDraft, live, syncing, sending, ingesting, sessionKey,
       onIngestionBusy, onIngestionCompleted, modelSlow, activeTab, onTabKeydown,
       draft, messages, memories, preferences, stats, profile, latency, memoryPanels,
@@ -1626,6 +1682,30 @@ createApp({
                   <p class="panel-caption">这里只显示当前场景这轮对话实际召回的记忆，不是全部长期记忆。</p>
                   <div class="empty-state" v-if="!memories.length"><b>当前场景还没有本轮召回</b><span>{{ sceneMeta.label }}场景下发送一条消息后，这里会显示真实召回结果。演示数据不会冒充实时召回。</span></div>
                   <article class="memory-card" data-testid="memory-card" v-for="item in memories" :key="item.id"><header><code>{{ item.type }}</code><span>{{ item.layer }}</span><small>{{ item.id }}</small></header><p>{{ item.content }}</p><footer><span>{{ item.scene || '通用场景' }} · {{ item.source || '未知来源' }}</span><button class="text-button" type="button" @click="prepareForget(item)">准备遗忘</button></footer></article>
+                </section>
+                <section class="panel-section" v-else-if="activeTab === 'library'">
+                  <header class="panel-section-head"><div><span class="section-kicker">长期记忆 · 只读浏览</span><h2 class="panel-title" data-panel-title="library" tabindex="-1">记忆库</h2></div><span class="section-meta">{{ memoryBrowse.total }} 条{{ live ? '' : ' · 连接后可用' }}</span></header>
+                  <p class="panel-caption">浏览已保存的长期记忆（稳定倒序、分页、可筛选），与本轮召回相互独立；内容为入库时脱敏文本，不含向量。</p>
+                  <div class="library-toolbar" data-testid="library-toolbar">
+                    <label>类型<select data-testid="library-type" :value="libraryFilters.memory_type" @change="setLibraryFilter('memory_type', $event.target.value)"><option v-for="[value, label] in memoryTypeOptions" :key="value" :value="value">{{ label }}</option></select></label>
+                    <label>来源<select data-testid="library-source" :value="libraryFilters.source" @change="setLibraryFilter('source', $event.target.value)"><option v-for="[value, label] in memorySourceOptions" :key="value" :value="value">{{ label }}</option></select></label>
+                    <label>场景<select data-testid="library-scene" :value="libraryFilters.scene_id" @change="setLibraryFilter('scene_id', $event.target.value)"><option value="">全部场景</option><option v-for="item in scenes" :key="item.id" :value="item.id">{{ item.label }}</option></select></label>
+                    <label class="library-check"><input type="checkbox" data-testid="library-superseded" :checked="libraryFilters.include_superseded" @change="setLibraryFilter('include_superseded', $event.target.checked)" /> 包含历史版本</label>
+                  </div>
+                  <div class="stale-banner" v-if="live && (memoryBrowse.status === 'error' || memoryBrowse.status === 'stale')"><div><b>记忆库读取失败</b><span>{{ memoryBrowse.error }}。不展示旧数据冒充当前结果。</span></div><button class="text-button" type="button" @click="loadLibrary()">重试</button></div>
+                  <p v-if="live && memoryBrowse.status === 'loading'" class="panel-caption" role="status">正在读取已保存记忆…</p>
+                  <div class="empty-state" v-else-if="!live"><b>演示模式不可浏览记忆库</b><span>连接本地 API 后按用户读取已保存记忆。</span></div>
+                  <div class="empty-state" v-else-if="!memoryBrowse.items.length && memoryBrowse.status === 'ready'"><b>{{ libraryFiltersActive ? '没有匹配的记忆' : '还没有已保存的记忆' }}</b><span>{{ libraryFiltersActive ? '换一个筛选条件，或放宽来源/场景。' : '对话或接入资料后，长期记忆会出现在这里。' }}</span></div>
+                  <template v-else-if="live && memoryBrowse.status === 'ready'">
+                    <div v-if="memoryBrowse.detail" class="library-detail" data-testid="library-detail">
+                      <button class="text-button" type="button" @click="closeLibraryDetail()">← 返回列表</button>
+                      <article class="memory-card"><header><code>{{ memoryBrowse.detail.type }}</code><span>{{ memoryBrowse.detail.source || '未知来源' }}</span><small>{{ memoryBrowse.detail.id }}</small></header><p>{{ memoryBrowse.detail.content }}</p><footer><span>{{ memoryBrowse.detail.scene || '通用场景' }} · v{{ memoryBrowse.detail.version }}{{ memoryBrowse.detail.latest ? '' : ' · 已被替换' }} · {{ libraryTime(memoryBrowse.detail.createdAt) }}</span><button class="text-button" type="button" @click="prepareForget({ id: memoryBrowse.detail.id })">准备遗忘</button></footer></article>
+                    </div>
+                    <template v-else>
+                      <article class="memory-card library-card" data-testid="library-card" v-for="item in memoryBrowse.items" :key="item.id"><header><code>{{ item.type }}</code><span>{{ item.source || '未知来源' }}</span><small>{{ item.id }}</small></header><p class="library-content">{{ item.content }}</p><footer><span>{{ item.scene || '通用场景' }} · v{{ item.version }}{{ item.latest ? '' : ' · 已被替换' }} · {{ libraryTime(item.createdAt) }}</span><span class="library-actions"><button class="text-button" type="button" @click="openLibraryDetail(item)">详情</button><button class="text-button" type="button" @click="prepareForget(item)">准备遗忘</button></span></footer></article>
+                      <button v-if="memoryBrowse.items.length < memoryBrowse.total" class="text-button rail-more" type="button" data-testid="library-more" :disabled="memoryBrowse.status === 'loading'" @click="loadMoreLibrary()">加载更多（{{ memoryBrowse.total - memoryBrowse.items.length }}）</button>
+                    </template>
+                  </template>
                 </section>
                 <section class="panel-section" v-else-if="activeTab === 'forget'">
                   <header class="panel-section-head"><div><span class="section-kicker">安全操作</span><h2 class="panel-title forget-intro" data-panel-title="forget" tabindex="-1">遗忘</h2></div><span class="section-meta">删除后不可撤销</span></header>
