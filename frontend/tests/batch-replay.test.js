@@ -302,6 +302,7 @@ test('export and restore rebuild the exact batch state across restarts', () => {
 
   // 保存时处于 running 的行恢复为待核对（结果未知），不冒充成功。
   const running = {
+    ...exported,
     rows: exported.rows.map(row => ({ ...row, state: row.rowId === 'r05' ? ROW_STATE.RUNNING : row.state })),
     cursor: exported.cursor,
   }
@@ -436,6 +437,9 @@ test('submission intent survives a crash before the receipt is persisted', () =>
   assert.equal(restored.runNext().error, 'awaiting_review')
   assert.equal(restored.retryRow('r01', { reconfirmed: true }).error, 'not_retryable')
   assert.equal(nextForm.submittedCount, 0)
+  restored.resolveReview(staff, 'r01', { decision: 'confirmed' })
+  const reviewed = createBatchReplay({ template, rows, form: makeForm(), storageKey: 'crash', storage: memoryStorage(), savedState: restored.exportState() })
+  assert.equal(reviewed.snapshot().rows[0].state, ROW_STATE.SUCCESS)
 })
 
 test('failed intent persistence stops before any external submission', () => {
@@ -467,4 +471,63 @@ test('failed receipt persistence is reported and restored intent cannot resubmit
   assert.equal(batch.runNext().error, 'persistence_failed')
   const restored = createBatchReplay({ template, rows, form: makeForm(), storage, storageKey: 'receipt' })
   assert.equal(restored.snapshot().rows[0].state, ROW_STATE.NEEDS_REVIEW)
+})
+
+test('restore rejects changed batch, template, form version and row identity before execution', () => {
+  const rows = parseCsvRows(CSV).rows
+  const batch = createBatchReplay({ template, rows, form: makeForm(), batchId: 'batch-A' })
+  batch.confirmBatch(staff)
+  batch.runNext()
+  const savedState = batch.exportState()
+  const variants = [
+    { batchId: 'batch-B' },
+    { template: { ...template, templateVersion: 2 } },
+    { form: { ...makeForm(), formVersion: 6 } },
+    { rows: rows.slice().reverse() },
+    { rows: rows.map((row, i) => i ? row : { ...row, values: { ...row.values, quantity: '99' } }) },
+    { rows: rows.slice(1) },
+  ]
+  for (const variant of variants) {
+    assert.throws(() => createBatchReplay({ template, rows, form: makeForm(), batchId: 'batch-A', savedState, ...variant }), /恢复存档/)
+  }
+})
+
+test('invalid or unreadable durable archives never fall back to a fresh batch', () => {
+  const rows = parseCsvRows(CSV).rows
+  for (const raw of ['{broken', '{}', JSON.stringify({ schema: 'other', state: {} })]) {
+    const storage = { getItem: () => raw, setItem: () => assert.fail('must not overwrite archive') }
+    assert.throws(() => createBatchReplay({ template, rows, form: makeForm(), storage, storageKey: 'saved' }), /无法读取有效批次存档/)
+  }
+  assert.throws(() => createBatchReplay({ template, rows, form: makeForm(), storage: { getItem() { throw new Error('denied') } }, storageKey: 'saved' }), /无法读取有效批次存档/)
+})
+
+test('duplicate rows and malformed ledgers cannot silently replace execution records', () => {
+  const rows = parseCsvRows(CSV).rows
+  assert.throws(() => createBatchReplay({ template, rows: [rows[0], rows[0]], form: makeForm() }), /身份/)
+  const batch = createBatchReplay({ template, rows, form: makeForm() })
+  const savedState = batch.exportState()
+  for (const mutate of [
+    saved => { delete saved.binding },
+    saved => { saved.rows[0].state = 'bogus' },
+    saved => { saved.rows[0].stepLedger = [{ stepId: 'unknown', status: 'submitted' }] },
+    saved => { saved.rows[0].committedSubmissions = 1 },
+    saved => { saved.cursor = 999 },
+  ]) {
+    const broken = structuredClone(savedState)
+    mutate(broken)
+    assert.throws(() => createBatchReplay({ template, rows, form: makeForm(), savedState: broken }), /恢复存档/)
+  }
+})
+
+test('manual review stays idempotent after export and restore', () => {
+  const rows = parseCsvRows('productName,quantity\n断供商品X,3').rows
+  const batch = createBatchReplay({ template, rows, form: makeForm() })
+  batch.confirmBatch(staff)
+  batch.runNext()
+  batch.resolveReview(staff, 'r01', { decision: 'confirmed' })
+  const restored = createBatchReplay({ template, rows, form: makeForm(), savedState: batch.exportState() })
+  const result = restored.resolveReview(staff, 'r01', { decision: 'rejected' })
+  assert.equal(result.duplicate, true)
+  assert.equal(result.decision, 'confirmed')
+  assert.equal(restored.snapshot().rows[0].state, ROW_STATE.SUCCESS)
 })

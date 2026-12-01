@@ -19,6 +19,8 @@ export const ROW_STATE = {
 }
 
 const fail = (error, message) => ({ ok: false, error, message })
+const canonical = value => JSON.stringify(value, (_, item) => safeObject(item)
+  ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item)
 const safeObject = value => value && typeof value === 'object' && !Array.isArray(value) ? value : null
 
 // 模板最小校验：mokoa.flow-template/v1 契约（完整格式见 docs/FLOW_TEMPLATE.md，PR #84）。
@@ -146,12 +148,14 @@ const missingSlotsFor = (template, values) => {
 
 export function createBatchReplay({
   template, rows, form, now = () => Date.now(), savedState = null,
-  storage = null, storageKey = null,
+  storage = null, storageKey = null, batchId = storageKey,
 } = {}) {
   const check = validateBatchTemplate(template)
   if (!check.ok) throw new Error(check.message)
   if (!Array.isArray(rows) || !rows.length) throw new Error('批量回放需要至少一行数据。')
   if (!form) throw new Error('批量回放需要目标表单。')
+  if (rows.some(row => typeof row.rowId !== 'string' || !row.rowId || !safeObject(row.values)) || new Set(rows.map(row => row.rowId)).size !== rows.length) throw new Error('批次行身份无效或重复。')
+  const binding = { batchId, template: JSON.parse(JSON.stringify(template)), formKey: form.formKey, formVersion: form.formVersion }
 
   const state = new Map(rows.map(row => [row.rowId, {
     rowId: row.rowId,
@@ -179,6 +183,20 @@ export function createBatchReplay({
 
   // 跨重启恢复块：定义见下方 helpers 之后（依赖 rowState/log）。
   const applySavedState = (saved) => {
+    const invalid = () => { throw new Error('恢复存档无效或与批次、模板、表单版本及行数据不匹配；请人工核对，禁止重新执行。') }
+    if (!safeObject(saved) || canonical(saved.binding) !== canonical(binding) || !Array.isArray(saved.rows) || saved.rows.length !== rows.length || !Number.isInteger(saved.cursor) || saved.cursor < 0 || saved.cursor > rows.length) invalid()
+    for (let index = 0; index < rows.length; index += 1) {
+      const item = saved.rows[index]
+      if (!safeObject(item) || item.rowId !== rows[index].rowId || canonical(item.values) !== canonical(rows[index].values) || !Object.values(ROW_STATE).includes(item.state) || !Number.isInteger(item.attempts) || item.attempts < 0 || !Number.isInteger(item.committedSubmissions) || item.committedSubmissions < 0 || !Array.isArray(item.stepLedger)) invalid()
+      if (item.resolvedDecision && (!['confirmed', 'rejected'].includes(item.resolvedDecision) || item.state !== (item.resolvedDecision === 'confirmed' ? ROW_STATE.SUCCESS : ROW_STATE.FAILED))) invalid()
+      const stepIds = new Set()
+      for (const entry of item.stepLedger) {
+        const step = template.steps.find(step => step.stepId === entry?.stepId)
+        if (!step || stepIds.has(entry.stepId) || !(step.kind === 'action' ? ['submitting', 'submitted', 'result_unknown', 'failed'] : ['ok', 'failed']).includes(entry.status)) invalid()
+        stepIds.add(entry.stepId)
+      }
+      if (item.committedSubmissions !== item.stepLedger.filter(entry => ['submitted', 'result_unknown'].includes(entry.status)).length) invalid()
+    }
     for (const item of saved.rows) {
       const row = state.get(item.rowId)
       if (!row) continue
@@ -188,7 +206,9 @@ export function createBatchReplay({
       row.stepLedger = Array.isArray(item.stepLedger) ? item.stepLedger.map(entry => ({ ...entry })) : []
       row.committedSubmissions = item.committedSubmissions || 0
       row.reason = item.reason || null
-      if (item.state === ROW_STATE.RUNNING) {
+      row.resolvedDecision = item.resolvedDecision || null
+      row.resolvedBy = item.resolvedBy || null
+      if (item.state === ROW_STATE.RUNNING || item.stepLedger.some(entry => entry.status === 'submitting')) {
         // 保存时正在执行的行：结果未知，转待核对，不冒充成功也不盲目重跑。
         row.state = ROW_STATE.NEEDS_REVIEW
         row.reason = { code: 'interrupted_restart', message: '服务重启时该行正在执行；结果未知，等待人工核对，不会自动重跑。' }
@@ -196,7 +216,7 @@ export function createBatchReplay({
         row.state = item.state
       }
     }
-    cursor = Number.isInteger(saved.cursor) ? saved.cursor : 0
+    cursor = 0
     const stillWaiting = order.find(rowId => rowState(rowId).state === ROW_STATE.NEEDS_REVIEW && !rowState(rowId).resolvedDecision)
     if (stillWaiting) awaitingReview = stillWaiting
     log('batch_restored', `${saved.rows.length} 行状态已恢复`)
@@ -214,19 +234,19 @@ export function createBatchReplay({
     if (!durableStorage || !storageKey) return null
     try {
       const raw = durableStorage.getItem(storageKey)
-      if (!raw) return null
+      if (raw === null) return null
       const parsed = JSON.parse(raw)
-      if (!safeObject(parsed)) return null
-      return parsed.schema === STATE_FORMAT && safeObject(parsed.state) ? parsed.state : parsed
+      if (!safeObject(parsed) || parsed.schema !== STATE_FORMAT || !safeObject(parsed.state)) throw new Error('invalid archive')
+      return parsed.state
     } catch {
-      return null
+      throw new Error('无法读取有效批次存档；请恢复存储并人工核对，禁止当作新批次重跑。')
     }
   }
 
   // 跨重启恢复：按导出的状态原样重建；保存时处于 running 的行视为
   // 中断——转待核对（结果未知），不冒充成功也不盲目重跑（TASK-022 语义）。
-  const restoredState = savedState || readStoredState()
-  if (restoredState && Array.isArray(restoredState.rows)) {
+  const restoredState = savedState !== null ? savedState : readStoredState()
+  if (restoredState !== null) {
     applySavedState(restoredState)
   }
 
@@ -341,6 +361,7 @@ export function createBatchReplay({
   }
 
   const serializeState = () => ({
+    binding,
     rows: order.map(rowId => {
       const item = rowState(rowId)
       return {
@@ -350,6 +371,8 @@ export function createBatchReplay({
         reason: item.reason,
         attempts: item.attempts,
         submittedAt: item.submittedAt,
+        resolvedDecision: item.resolvedDecision || null,
+        resolvedBy: item.resolvedBy || null,
         stepLedger: item.stepLedger.map(entry => ({ ...entry })),
         committedSubmissions: item.committedSubmissions,
       }
@@ -481,6 +504,11 @@ export function createBatchReplay({
       }
       if (decision !== 'confirmed' && decision !== 'rejected') {
         return fail('invalid_decision', '核对结论只能是 confirmed（结果成立）或 rejected（结果未成立）。')
+      }
+      if (decision === 'confirmed') {
+        for (const entry of row.stepLedger) {
+          if (entry.status === 'submitting') { entry.status = 'submitted'; row.committedSubmissions += 1 }
+        }
       }
       if (decision === 'rejected') row.stepLedger = row.stepLedger.filter(entry => entry.status !== 'submitting')
       row.resolvedDecision = decision
