@@ -38,3 +38,4 @@
 - 20261128-215654 Linnea <2312809203@qq.com>: accept TASK-024/018/027/046/047/049 after PR #73/#77/#78/#79/#80/#81/#82 merges; TASK-042 first-round backend recorded, second round pending
 - 20261130-000614 Linnea <2312809203@qq.com>: Preserve the TASK-029 and TASK-033 contributor review records after merging PR #85.
 - 20261130-000851 Linnea <2312809203@qq.com>: Preserve the exact TASK-030 contributor review record from PR #86.
+- 20261201-153936 HXFhappiness <204864123+HXFhappiness@users.noreply.github.com>: 认领 TASK-026（P1 U 盘发行包）：依赖 023/024/025 已合入；构建便携包（embeddable Python+预构建前端+离线清单哈希）+启动器（盘符自适应/只读/拔盘恢复）+运维文档；分支 hxf/task-026-usb-bundle

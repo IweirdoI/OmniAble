@@ -1374,3 +1374,23 @@ def purge_staging(req: StagingPurgeRequest) -> dict[str, Any]:
         raw_retention_days=req.raw_retention_days,
         audit_retention_days=req.audit_retention_days,
     )
+
+
+# ---------------------------------------------------------------------------
+# TASK-026：U 盘便携包模式——由 FastAPI 同时托管前端 dist（无需 Node）。
+# 启动器设置 OS_AGENT_SERVE_FRONTEND=1 时启用；开发/测试默认关闭。
+# 前端请求前缀 /api 与 vite 代理一致在此剥离（/api/agent/... → /agent/...）。
+# ---------------------------------------------------------------------------
+_frontend_dist = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+if os.getenv("OS_AGENT_SERVE_FRONTEND", "0") == "1" and _frontend_dist.is_dir():
+    from fastapi.staticfiles import StaticFiles
+    from starlette.requests import Request
+
+    @app.middleware("http")
+    async def _strip_api_prefix(request: Request, call_next):
+        if request.scope["path"].startswith("/api/"):
+            request.scope["path"] = request.scope["path"][4:]
+        return await call_next(request)
+
+    app.mount("/", StaticFiles(directory=str(_frontend_dist), html=True),
+              name="frontend")

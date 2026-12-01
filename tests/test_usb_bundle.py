@@ -1,0 +1,123 @@
+"""TASK-026 U 盘发行包回归：清单生成/校验、启动器恢复分支、静态托管。
+
+覆盖验收的可自动断言部分（两台断网真机与 USB 策略禁用另见
+docs/USB_BUNDLE.md 的真机清单）。
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+PROJECT = Path(__file__).resolve().parents[1]
+
+
+def _build_script():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "build_usb_bundle", PROJECT / "scripts" / "build_usb_bundle.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _verify(output: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(output / "scripts" / "verify_bundle_manifest.py"),
+         "--root", str(output)], capture_output=True, text=True, timeout=120)
+
+
+def test_structure_build_and_manifest_roundtrip(tmp_path):
+    builder = _build_script()
+    output = tmp_path / "bundle"
+    manifest = builder.build(output, skip_python=True, skip_deps=True)
+    assert (output / "Start-OmniAble.cmd").is_file()
+    assert (output / "Verify-Bundle.cmd").is_file()
+    assert (output / "scripts" / "verify_bundle_manifest.py").is_file()
+    assert (output / "frontend" / "dist" / "index.html").is_file()
+    assert manifest["file_count"] == len(manifest["files"])
+    assert "Start-OmniAble.cmd" in manifest["files"]
+    ok = _verify(output)
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "通过" in ok.stdout
+
+
+def test_manifest_detects_tamper_and_missing(tmp_path):
+    builder = _build_script()
+    output = tmp_path / "bundle"
+    builder.build(output, skip_python=True, skip_deps=True)
+    target = output / "Start-OmniAble.cmd"
+    target.write_bytes(target.read_bytes() + b"\r\nrem tampered")
+    result = _verify(output)
+    assert result.returncode == 1
+    assert "被修改" in result.stdout
+    target.unlink()
+    result = _verify(output)
+    assert result.returncode == 1
+    assert "缺失" in result.stdout
+
+
+def test_launcher_contains_recovery_branches():
+    launcher = (PROJECT / "scripts" / "build_usb_bundle.py").read_text(
+        encoding="utf-8")
+    # 盘符自适应：以 %~dp0 解析包根（变盘符仍可用）
+    assert "%~dp0" in launcher
+    # 只读回退：包内 data 不可写 → LOCALAPPDATA 并提示
+    assert "LOCALAPPDATA" in launcher and "只读" in launcher
+    # 缺失文件恢复提示 + 校验入口
+    assert "Verify-Bundle.cmd" in launcher
+    assert "恢复" in launcher
+    # 断网运行环境：静态托管开关与数据目录落在包内/回退目录
+    assert "OS_AGENT_SERVE_FRONTEND=1" in launcher
+
+
+def test_bundle_manifest_lists_licenses_field(tmp_path):
+    builder = _build_script()
+    output = tmp_path / "bundle"
+    builder.build(output, skip_python=True, skip_deps=True)
+    manifest = json.loads((output / "bundle-manifest.json").read_text(
+        encoding="utf-8"))
+    assert isinstance(manifest["licenses"], list)
+
+
+def test_frontend_static_serve_env():
+    """OS_AGENT_SERVE_FRONTEND=1 时 API 托管 dist 并剥离 /api 前缀。
+
+    用独立子进程避免 reload 污染其他测试的模块级单例。
+    """
+    dist = PROJECT / "frontend" / "dist"
+    if not (dist / "index.html").is_file():
+        pytest.skip("frontend/dist 未构建")
+    env = dict(os.environ, OS_AGENT_SERVE_FRONTEND="1")
+    code = chr(10).join([
+        "from fastapi.testclient import TestClient",
+        "from api.server import app",
+        "c = TestClient(app)",
+        "r = c.get('/')",
+        "h = c.get('/api/health')",
+        "print(r.status_code, 'text/html' in r.headers.get('content-type', ''),",
+        "      h.status_code, h.json().get('status'))",
+    ])
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=str(PROJECT), env=env,
+        capture_output=True, text=True, timeout=180)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "200 True 200 ok" in result.stdout, result.stdout
+
+def test_verify_ignores_runtime_artifacts(tmp_path):
+    """运行产生的 data/、__pycache__、*.pyc 不应报为多余文件。"""
+    builder = _build_script()
+    output = tmp_path / "bundle"
+    builder.build(output, skip_python=True, skip_deps=True)
+    (output / "data").mkdir()
+    (output / "data" / "agent_sessions.db").write_text("x", encoding="utf-8")
+    (output / "src" / "__pycache__").mkdir(parents=True)
+    (output / "src" / "__pycache__" / "mod.cpython-312.pyc").write_bytes(b"pyc")
+    result = _verify(output)
+    assert result.returncode == 0, result.stdout
+    assert "通过" in result.stdout
+
