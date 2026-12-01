@@ -24,23 +24,31 @@ from typing import Any
 
 # 同进程活跃执行登记：recover 只处理遗留（上一进程）running 任务，
 # 不误伤当前进程仍在执行的步骤（复审项：首次查询触发 recover 需区分）。
-_ACTIVE_TASK_KEYS: set[tuple[str, str]] = set()
+# 引用计数：run_all 与单步执行可能重叠；被门控拒绝的重复请求不得移除
+# 首个执行者的登记（复审实测：并发重复请求被拒后恢复流程误标 unknown）。
+_ACTIVE_TASK_KEYS: dict[tuple[str, str], int] = {}
 _ACTIVE_LOCK = __import__("threading").Lock()
 
 
 def active_task_keys() -> set[tuple[str, str]]:
     with _ACTIVE_LOCK:
-        return set(_ACTIVE_TASK_KEYS)
+        return {key for key, count in _ACTIVE_TASK_KEYS.items() if count > 0}
 
 
 def _enter_active(user_id: str, task_id: str) -> None:
     with _ACTIVE_LOCK:
-        _ACTIVE_TASK_KEYS.add((user_id, task_id))
+        key = (user_id, task_id)
+        _ACTIVE_TASK_KEYS[key] = _ACTIVE_TASK_KEYS.get(key, 0) + 1
 
 
 def _leave_active(user_id: str, task_id: str) -> None:
     with _ACTIVE_LOCK:
-        _ACTIVE_TASK_KEYS.discard((user_id, task_id))
+        key = (user_id, task_id)
+        count = _ACTIVE_TASK_KEYS.get(key, 0) - 1
+        if count > 0:
+            _ACTIVE_TASK_KEYS[key] = count
+        else:
+            _ACTIVE_TASK_KEYS.pop(key, None)
 
 
 def _norm(text: str) -> str:
@@ -48,17 +56,16 @@ def _norm(text: str) -> str:
 
 
 def _step_authorized(step: dict[str, Any], scope: list[str]) -> bool:
-    """授权范围过滤：步骤名/动作/步骤 id 与任一授权项互相包含即视为已授权。"""
-    entries = [_norm(item) for item in scope if _norm(item)]
-    if not entries:
+    """授权范围过滤：**按明确的步骤 ID 授权**。
+
+    复审实测：宽泛名称（如「整理」）经互相包含匹配会放行多个步骤。
+    现要求授权范围条目与 step_id 严格相等（忽略大小写与空白）；名称与
+    动作文本不再作为授权依据。
+    """
+    step_id = _norm(step.get("step_id"))
+    if not step_id:
         return False
-    targets = [_norm(step.get("name")), _norm(step.get("action")),
-               _norm(step.get("step_id"))]
-    for entry in entries:
-        for target in targets:
-            if target and (entry in target or target in entry):
-                return True
-    return False
+    return any(_norm(item) == step_id for item in scope if _norm(item))
 
 
 GUIDE = {
@@ -94,13 +101,10 @@ class TaskRunner:
         task = self.store.get_task(user_id, task_id)
         if task is None:
             raise TaskStepError("task_not_found", "任务不存在。")
-        _enter_active(user_id, task_id)
         try:
             return self._run_step_checked(user_id, task_id, task, step_id)
         except TaskStoreError as exc:
             raise TaskStepError("task_not_runnable", str(exc)) from exc
-        finally:
-            _leave_active(user_id, task_id)
 
     def _run_step_checked(self, user_id: str, task_id: str,
                           task: dict[str, Any], step_id: str) -> dict[str, Any]:
@@ -180,7 +184,8 @@ class TaskRunner:
             names = "；".join(s["name"] for s in task["steps"] if not s["external"])
             raise TaskStepError(
                 "scope_required",
-                "授权范围为空：代办执行必须先在授权范围内列明允许的步骤。"
+                "授权范围为空：代办执行必须按步骤 ID 列明允许的步骤"
+                "（每行一个，例如 collect）。"
                 f"待授权步骤：{names}")
         unknown = [s for s in task["steps"] if s["status"] == "unknown"]
         if unknown:
@@ -211,8 +216,8 @@ class TaskRunner:
                     stopped = "step_out_of_scope"
                     self.store.set_task_status(
                         user_id, task_id, "waiting_user",
-                        detail=(f"步骤「{step['name']}」不在授权范围内，未执行；"
-                                "请补充授权范围后再代办"),
+                        detail=(f"步骤「{step['name']}」（ID {step['step_id']}）"
+                                "不在授权范围内，未执行；请按步骤 ID 补充授权范围"),
                         expect=("ready", "running"))
                     break
                 try:
@@ -266,6 +271,17 @@ class TaskRunner:
                                                expected_step=step)
         if running is None:
             raise TaskStepError("step_not_found", "步骤不存在。")
+        # 仅在真正取得执行权后登记活跃：并发重复请求已在 claim 处被拒，
+        # 不得移除首个执行者的登记（复审：否则恢复流程误标结果未知）。
+        _enter_active(user_id, task_id)
+        try:
+            return self._execute_claimed(user_id, task_id, task, running)
+        finally:
+            _leave_active(user_id, task_id)
+
+    def _execute_claimed(self, user_id: str, task_id: str,
+                         task: dict[str, Any],
+                         running: dict[str, Any]) -> dict[str, Any]:
         run_record_id = self._begin_run_record(task, running)
         action = running["action"]
         try:

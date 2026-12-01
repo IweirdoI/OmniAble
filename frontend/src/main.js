@@ -510,7 +510,7 @@ createApp({
       return fields
     }
 
-    // 授权范围预填：按服务端模板填入计划步骤名（用户可增删；外发步骤仍
+    // 授权范围预填：按服务端模板填入计划**步骤 ID**（用户可增删；外发步骤仍
     // 需单独确认）。避免手写范围与步骤名不匹配导致代办被拒。
     const taskTemplates = ref(null)
     let scopeAutoFilled = ''
@@ -530,8 +530,8 @@ createApp({
       const templates = await loadTaskTemplates()
       const tpl = templates?.[taskForm.kind]
       if (!tpl) return
-      const names = tpl.steps.filter((s) => !s.external).map((s) => s.name)
-      scopeAutoFilled = names.join(String.fromCharCode(10))
+      const ids = tpl.steps.filter((s) => !s.external).map((s) => s.step_id)
+      scopeAutoFilled = ids.join(String.fromCharCode(10))
       taskForm.scope = scopeAutoFilled
     }
     watch(() => [taskForm.mode, taskForm.kind], () => { prefillScope() })
@@ -548,7 +548,7 @@ createApp({
       const requestSession = sessionKey.value
       const scope = parseScope()
       if (taskForm.mode === 'delegate' && !scope.length) {
-        taskNotice.value = '授权代办必须填写授权范围；请逐行列出允许代办的动作或资料。'
+        taskNotice.value = '授权代办必须按步骤 ID 填写授权范围；每行一个（例如 collect）。'
         return tell('授权代办需要授权范围')
       }
       const payload = {}
@@ -1646,7 +1646,7 @@ createApp({
                   <span class="section-meta">{{ tasks.total }} 个{{ live ? '' : ' · 连接后可用' }}</span>
                 </header>
                 <p class="panel-caption">无需选岗位：直接交代想做的事，选择提示协助、分步协作或授权代办。外发/正式提交会单独停下确认。</p>
-                <div class="task-create" data-testid="task-create">
+                <div class="task-create" data-testid="task-create-form">
                   <div class="task-create-row">
                     <label for="task-kind">类型</label>
                     <select id="task-kind" v-model="taskForm.kind" :disabled="taskCreating">
@@ -1659,22 +1659,22 @@ createApp({
                     </select>
                   </div>
                   <label class="field-label" for="task-goal">任务目标</label>
-                  <input id="task-goal" data-testid="task-goal" v-model="taskForm.goal" :disabled="taskCreating" placeholder="例如：整理这两天的日程" />
+                  <input id="task-goal" data-testid="task-panel-goal" v-model="taskForm.goal" :disabled="taskCreating" placeholder="例如：整理这两天的日程" />
                   <label class="field-label" for="task-text">资料或通知原文（可选）</label>
-                  <textarea id="task-text" data-testid="task-text" v-model="taskForm.text" :disabled="taskCreating" placeholder="粘贴通知原文或资料字段，每行一条"></textarea>
-                  <label class="field-label" v-if="taskForm.mode === 'delegate'" for="task-scope">授权范围（每行一项，授权代办必填）</label>
-                  <textarea id="task-scope" v-if="taskForm.mode === 'delegate'" data-testid="task-scope" v-model="taskForm.scope" :disabled="taskCreating" placeholder="逐行填写允许代办的步骤名（选中授权代办后自动填入计划步骤，可增删）"></textarea>
+                  <textarea id="task-text" data-testid="task-panel-text" v-model="taskForm.text" :disabled="taskCreating" placeholder="粘贴通知原文或资料字段，每行一条"></textarea>
+                  <label class="field-label" v-if="taskForm.mode === 'delegate'" for="task-scope">授权范围（每行一个步骤 ID，授权代办必填；按 ID 严格匹配）</label>
+                  <textarea id="task-scope" v-if="taskForm.mode === 'delegate'" data-testid="task-panel-scope" v-model="taskForm.scope" :disabled="taskCreating" placeholder="逐行填写允许代办的步骤 ID（选中授权代办后自动填入计划步骤 ID，可增删）"></textarea>
                   <label class="field-label" v-if="taskForm.kind === 'work_verify'" for="task-expected">预期字段（每行 字段名: 期望值）</label>
-                  <textarea id="task-expected" v-if="taskForm.kind === 'work_verify'" data-testid="task-expected" v-model="taskForm.expected" :disabled="taskCreating" placeholder="订单号: A1024"></textarea>
-                  <button class="secondary-button" data-testid="task-create-submit" type="button" :disabled="taskCreating || !live" @click="createTask">{{ taskCreating ? '创建中…' : '创建任务' }}</button>
+                  <textarea id="task-expected" v-if="taskForm.kind === 'work_verify'" data-testid="task-panel-expected" v-model="taskForm.expected" :disabled="taskCreating" placeholder="订单号: A1024"></textarea>
+                  <button class="secondary-button" data-testid="task-panel-create-submit" type="button" :disabled="taskCreating || !live" @click="createTask">{{ taskCreating ? '创建中…' : '创建任务' }}</button>
                 </div>
-                <p v-if="taskNotice" class="task-notice" role="alert" data-testid="task-notice">{{ taskNotice }}</p>
+                <p v-if="taskNotice" class="task-notice" role="alert" data-testid="task-panel-notice">{{ taskNotice }}</p>
                 <div class="stale-banner" v-if="live && tasks.status === 'error'"><div><b>任务列表未更新</b><span>{{ tasks.error }}。以下内容可能已过期。</span></div><button class="text-button" type="button" @click="loadTasks()">重试</button></div>
                 <div class="task-list" v-if="tasks.items.length">
                   <article v-for="task in tasks.items" :key="task.id" class="task-card" :data-testid="'task-card-' + task.id" @click="openTask(task)">
                     <header><b>{{ task.goal }}</b><span class="task-status-chip" :class="'task-' + task.status">{{ taskStatusLabel(task.status) }}</span></header>
                     <small>{{ modeLabels[task.mode] }} · {{ task.kind === 'life_schedule' ? '生活通知' : '字段核验' }} · 待执行 {{ task.stepCounts.pending || 0 }} / 已完成 {{ task.stepCounts.done || 0 }}{{ task.stepCounts.unknown ? ' · 待核对 ' + task.stepCounts.unknown : '' }}</small>
-                    <footer><button class="text-button" type="button" :data-testid="'task-open-' + task.id" @click="openTask(task)">打开详情</button></footer>
+                    <footer><button class="text-button" type="button" :data-testid="'task-panel-open-' + task.id" @click="openTask(task)">打开详情</button></footer>
                   </article>
                   <button v-if="tasks.items.length < tasks.total" class="text-button rail-more" type="button" :disabled="tasks.status === 'loading'" @click="loadMoreTasks()">加载更多（{{ tasks.total - tasks.items.length }}）</button>
                 </div>
@@ -1682,27 +1682,27 @@ createApp({
                 <div class="empty-state" v-else><b>演示模式不可创建任务</b><span>连接本地 API 后即可发起，无需选择岗位。</span></div>
               </section>
               <section v-else-if="activeTask" class="task-detail" aria-labelledby="task-detail-title">
-                <button class="plugin-back" type="button" data-testid="task-back" @click="backToTaskList">← 任务列表</button>
+                <button class="plugin-back" type="button" data-testid="task-panel-back" @click="backToTaskList">← 任务列表</button>
                 <header class="panel-section-head">
                   <div><span class="section-kicker">{{ modeLabels[activeTask.mode] }} · {{ taskStatusLabel(activeTask.status) }}</span><h2 id="task-detail-title" class="panel-title" tabindex="-1">{{ activeTask.goal }}</h2></div>
                   <span class="section-meta">{{ activeTask.kind === 'life_schedule' ? '生活通知' : '字段核验' }}</span>
                 </header>
-                <p v-if="taskNotice" class="task-notice" role="alert" data-testid="task-notice">{{ taskNotice }}</p>
+                <p v-if="taskNotice" class="task-notice" role="alert" data-testid="task-panel-notice">{{ taskNotice }}</p>
                 <div class="task-controls">
                   <button v-if="activeTask.status !== 'suspended' && activeTask.status !== 'completed' && activeTask.status !== 'failed'" class="ghost-button" type="button" :disabled="taskBusy" @click="suspendTask()">暂停</button>
                   <button v-if="activeTask.status === 'suspended'" class="ghost-button" type="button" :disabled="taskBusy" @click="resumeTask()">恢复</button>
                   <button v-if="activeTask.mode !== 'assist' && activeTask.status !== 'completed' && activeTask.status !== 'failed'" class="ghost-button" type="button" :disabled="taskBusy" @click="takeoverTask()">接管</button>
-                  <button v-if="activeTask.mode === 'delegate' && hasRunnableSteps && ['ready','waiting_user'].includes(activeTask.status)" class="secondary-button" type="button" data-testid="task-run-all" :disabled="taskBusy" @click="runAllTask()">授权并执行全部</button>
+                  <button v-if="activeTask.mode === 'delegate' && hasRunnableSteps && ['ready','waiting_user'].includes(activeTask.status)" class="secondary-button" type="button" data-testid="task-panel-run-all" :disabled="taskBusy" @click="runAllTask()">授权并执行全部</button>
                 </div>
-                <section class="side-section" data-testid="task-authorization-scope">
+                <section class="side-section" data-testid="task-panel-authorization-scope">
                   <div class="section-title"><h3>授权范围</h3><span>{{ activeTask.mode === 'delegate' ? '本人确认' : '当前模式' }}</span></div>
                   <ul v-if="activeTask.scope && activeTask.scope.length">
-                    <li v-for="item in activeTask.scope" :key="item">{{ item }}</li>
+                    <li v-for="item in activeTask.scope" :key="item"><code>{{ item }}</code><span v-if="activeTask.steps.find((step) => step.step_id === item)"> · {{ activeTask.steps.find((step) => step.step_id === item).name }}</span></li>
                   </ul>
                   <p v-else>未填写授权范围；授权代办不能执行未列出的动作。</p>
                 </section>
-                <ol class="task-steps" data-testid="task-steps">
-                  <li v-for="step in activeTask.steps" :key="step.step_id" class="task-step" :data-testid="'task-step-' + step.step_id" :class="'step-' + step.status">
+                <ol class="task-steps" data-testid="task-panel-steps">
+                  <li v-for="step in activeTask.steps" :key="step.step_id" class="task-step" :data-testid="'task-panel-step-' + step.step_id" :class="'step-' + step.status">
                     <div class="task-step-head">
                       <b>{{ step.name }}</b>
                       <span class="task-status-chip" :class="'step-chip-' + step.status">{{ stepLabels[step.status] || step.status }}</span>
@@ -1711,19 +1711,19 @@ createApp({
                     <p class="task-step-result" v-if="step.result">{{ step.result }}</p>
                     <p class="task-step-error" v-if="step.error_code" role="alert">{{ stepLabels[step.status] }}（{{ step.error_code }}）</p>
                     <div class="task-step-actions">
-                      <button v-if="step.status === 'pending'" class="secondary-button" type="button" :data-testid="'task-run-' + step.step_id" :disabled="taskBusy" @click="runTaskStep(step.step_id)">{{ step.external ? '执行（需已确认）' : '执行' }}</button>
-                      <button v-if="step.external && !step.confirmed_at && (step.status === 'pending' || step.status === 'blocked')" class="ghost-button" type="button" :data-testid="'task-confirm-' + step.step_id" :disabled="taskBusy" @click="confirmTaskStep(step.step_id)">确认外发</button>
-                      <button v-if="step.status === 'unknown'" class="ghost-button" type="button" :data-testid="'task-review-' + step.step_id" :disabled="taskBusy" @click="reviewTaskStep(step.step_id)">我已核对</button>
+                      <button v-if="step.status === 'pending'" class="secondary-button" type="button" :data-testid="'task-panel-run-' + step.step_id" :disabled="taskBusy" @click="runTaskStep(step.step_id)">{{ step.external ? '执行（需已确认）' : '执行' }}</button>
+                      <button v-if="step.external && !step.confirmed_at && (step.status === 'pending' || step.status === 'blocked')" class="ghost-button" type="button" :data-testid="'task-panel-confirm-' + step.step_id" :disabled="taskBusy" @click="confirmTaskStep(step.step_id)">确认外发</button>
+                      <button v-if="step.status === 'unknown'" class="ghost-button" type="button" :data-testid="'task-panel-review-' + step.step_id" :disabled="taskBusy" @click="reviewTaskStep(step.step_id)">我已核对</button>
                     </div>
                   </li>
                 </ol>
                 <section class="side-section">
                   <div class="section-title"><h3>实际结果（草稿）</h3><span>服务端产出</span></div>
-                  <pre class="task-draft-view" data-testid="task-draft">{{ taskDraftView }}</pre>
+                  <pre class="task-draft-view" data-testid="task-panel-draft">{{ taskDraftView }}</pre>
                 </section>
                 <section class="side-section">
                   <div class="section-title"><h3>补充信息</h3><span>随时可写</span></div>
-                  <textarea class="forget-input" data-testid="task-note" v-model="taskDraftNote" :disabled="taskBusy" placeholder="补充说明、更正或偏好…"></textarea>
+                  <textarea class="forget-input" data-testid="task-panel-note" v-model="taskDraftNote" :disabled="taskBusy" placeholder="补充说明、更正或偏好…"></textarea>
                   <button class="text-button" type="button" :disabled="taskBusy" @click="saveTaskDraft">保存补充</button>
                 </section>
               </section>
