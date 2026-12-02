@@ -1,6 +1,6 @@
 # Interactive TASK-036 practice. Use only fictional rows.
 param(
-    [Parameter(Mandatory)][ValidateSet('Record', 'Replay', 'Verify', 'VerifyScope')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('Record', 'Replay', 'BatchRow', 'Verify', 'VerifyScope')][string]$Mode,
     [string]$TemplatePath,
     [string]$ProductName,
     [string]$Quantity
@@ -16,6 +16,8 @@ function Assert-Result([bool]$Passed, [string]$Description) {
 function Wait-PracticeFocus($Target, [int]$Seconds = 15) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {
+        if (![OmniPracticeDesktop]::IsDefaultInputDesktop()) { throw 'desktop_unavailable: input desktop is locked or unavailable' }
+        if ([OmniPracticeDesktop]::GetAsyncKeyState(27) -lt 0) { throw 'stopped: Escape was held' }
         if ([OmniPracticeDesktop]::GetForegroundWindow() -eq $Target.Handle) { return }
         Start-Sleep -Milliseconds 100
     } while ($clock.Elapsed.TotalSeconds -lt $Seconds)
@@ -72,6 +74,29 @@ function Invoke-Verify {
 }
 
 if ($Mode -eq 'Verify') { Invoke-Verify; return }
+if ($Mode -eq 'BatchRow') {
+    # The runner passes a bounded ASCII/base64 payload over stdin, never a command line.
+    $target = $null
+    try {
+        $packet = [Console]::In.ReadToEnd()
+        if ($packet.Length -gt 16384) { throw 'invalid_row: oversized request' }
+        $request = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($packet)) | ConvertFrom-Json
+        if ($request.approved -isnot [bool] -or !$request.approved) { throw 'not_approved: row approval required' }
+        $target = Start-NativeOrderTarget
+        $null = Invoke-NativeOrderReplay $target $request.template $request.productName $request.quantity
+        [Console]::Error.WriteLine("Select the approved window: $($target.Title). Hold Escape to stop.")
+        Wait-PracticeFocus $target
+        $result = Invoke-NativeOrderReplay $target $request.template $request.productName $request.quantity -Approved
+    } catch {
+        # Replay itself traps any error after Invoke and returns needs_review.
+        $result = @{ status = 'not_submitted' }
+        [Console]::Error.WriteLine($_.Exception.Message)
+    } finally {
+        if ($target -and !$target.Process.HasExited) { $target.Process.Kill(); $target.Process.WaitForExit() }
+    }
+    $result | ConvertTo-Json -Compress
+    return
+}
 if ($Mode -eq 'VerifyScope') {
     $target = Start-NativeOrderTarget
     try {

@@ -41,7 +41,7 @@
 | TASK-033 | [P2] 把 AI 代码解释与依赖图联动到源码 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/41 | 20261201-195114 |
 | TASK-034 | [P1] 划清流程和插件数据与长期记忆的保留边界 | 已完成 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/42 | 20261125-091133 |
 | TASK-035 | [P1] 验收断网桌面与无障碍端到端使用场景 | 进行中 | Linnea | https://github.com/IweirdoI/mokoa-windows/issues/43 | 20261129-220845 |
-| TASK-036 | [P2] 将录制和回放扩展到获准的 Windows 应用 | 进行中 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/44 | 20261203-000104 |
+| TASK-036 | [P2] 将录制和回放扩展到获准的 Windows 应用 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/44 | 20261203-011426 |
 | TASK-037 | [P2] 验证本地 MCP 工具能否复用插件权限 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/45 | 20261201-234229 |
 | TASK-038 | [P1] 优化 Windows recall 词面补召与 CPU 编码并发 | 已完成 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/47 | 20261124-024042 |
 | TASK-039 | [P2] 修复空白图片无说明时接入接口返回 500 | 已完成 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/49 | 20261125-085204 |
