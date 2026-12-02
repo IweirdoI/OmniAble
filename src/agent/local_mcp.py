@@ -100,24 +100,40 @@ class LocalMCPProvider:
         if result:
             raise result
 
+    @staticmethod
+    def _notification(message):
+        if isinstance(message, MCPError):
+            raise message
+        if "method" not in message:
+            return False
+        # No sampling, roots, elicitation or server-driven actions.
+        if "id" in message:
+            raise MCPError("不支持服务端发起请求。")
+        if message.get("method") == "notifications/tools/list_changed":
+            raise MCPError("工具目录已变化，请显式重新连接并核对。")
+        return True
+
     def _request(self, method, params):
         if self._stopped:
             raise MCPError("本地 MCP 服务已停止，需要显式重新连接。")
         self._id += 1
         request_id, deadline = self._id, time.monotonic() + self.timeout
         try:
+            # Apply already-received revocations before sending another request.
+            for _ in range(32):
+                try:
+                    pending = self._messages.get_nowait()
+                except queue.Empty:
+                    break
+                if not self._notification(pending):
+                    raise MCPError("收到非预期的先前回执。")
+            else:
+                raise MCPError("MCP 通知数量超限。")
             self._send({"jsonrpc": "2.0", "id": request_id,
                         "method": method, "params": params}, deadline)
             for _ in range(32):
                 message = self._messages.get(timeout=max(.001, deadline - time.monotonic()))
-                if isinstance(message, MCPError):
-                    raise message
-                if "method" in message:
-                    # No sampling, roots, elicitation or server-driven actions.
-                    if "id" in message:
-                        raise MCPError("不支持服务端发起请求。")
-                    if message.get("method") == "notifications/tools/list_changed":
-                        raise MCPError("工具目录已变化，请显式重新连接并核对。")
+                if self._notification(message):
                     continue
                 if message.get("id") != request_id:
                     raise MCPError("MCP 响应与请求不匹配。")
@@ -158,6 +174,7 @@ class LocalMCPProvider:
             result = self._request("initialize", {"protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {}, "clientInfo": {"name": "OmniAble", "version": HOST_API_VERSION}})
             if (result.get("protocolVersion") != PROTOCOL_VERSION
+                    or not isinstance(result.get("capabilities"), dict)
                     or not isinstance(result.get("capabilities", {}).get("tools"), dict)):
                 raise MCPError("MCP 协议版本或工具能力不匹配。")
             self._send({"jsonrpc": "2.0", "method": "notifications/initialized"},
