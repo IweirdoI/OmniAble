@@ -43,6 +43,8 @@ PROJECT_ITEMS = [
     "src", "api", "configs", "frontend/dist",
     # 服务端运行时读取的前端静态资源（订单练习样例，TASK-041/043 链路）
     "frontend/src/order-practice-sample.json",
+    # 插件验签信任根、吊销清单与签名示例（复审：缺信任文件时安装返回 500）
+    "plugins",
     "docs/USB_BUNDLE.md",
     "requirements-windows.txt", "requirements.txt",
     "README.md", "LICENSE",

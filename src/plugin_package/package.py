@@ -508,6 +508,13 @@ def verify_plugin(
 ) -> VerifiedPackage:
     """Verify one package without running any of its code."""
 
+    if trust is None:
+        # 信任根缺失是可配置性错误，不应冒泡为 AttributeError/500（复审项：
+        # 便携包漏带 plugins/trust 时安装签名示例返回 500）。
+        raise PluginPackageError(
+            "trust_unavailable",
+            "插件信任库不可用：缺少 plugins/trust 信任根配置，无法验签。",
+        )
     package = Path(package)
     manifest_raw, signature_raw, files, package_digest = _read_zip(package)
     manifest = _expect_object(

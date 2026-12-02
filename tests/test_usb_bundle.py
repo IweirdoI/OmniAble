@@ -96,6 +96,23 @@ def test_bundle_manifest_lists_licenses_field(tmp_path):
     assert isinstance(manifest["licenses"], list)
 
 
+def test_bundle_includes_plugin_trust_and_signed_sample(tmp_path):
+    """复审：缺 plugins/trust 时安装签名示例返回 500，包内必须带信任根。"""
+    builder = _build_script()
+    output = tmp_path / "bundle"
+    builder.build(output, skip_python=True, skip_deps=True)
+    required = (
+        "plugins/trust/test-root.json",
+        "plugins/trust/revocations.json",
+        "plugins/samples/echo.mko",
+    )
+    manifest = json.loads((output / "bundle-manifest.json").read_text(
+        encoding="utf-8"))
+    for rel in required:
+        assert (output / rel).is_file(), f"发行包缺少 {rel}"
+        assert rel in manifest["files"]
+
+
 def test_frontend_static_serve_env():
     """OS_AGENT_SERVE_FRONTEND=1 时 API 托管 dist 并剥离 /api 前缀。
 

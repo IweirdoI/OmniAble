@@ -194,6 +194,13 @@ def test_sample_package_verifies_offline_with_local_trust_root() -> None:
     assert package.package_sha256.startswith("sha256:")
 
 
+def test_missing_trust_store_is_validation_error_not_crash() -> None:
+    """复审：便携包缺 plugins/trust 时安装签名示例返回 500；应报可读验包错误。"""
+    with pytest.raises(PluginPackageError) as captured:
+        verify_plugin(ROOT / "plugins" / "samples" / "echo.mko", None, "1.4.0")
+    assert captured.value.code == "trust_unavailable"
+
+
 def test_pack_and_verify_round_trip(tmp_path: Path) -> None:
     private, key = _keypair()
     source = _source(tmp_path)
