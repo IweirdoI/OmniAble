@@ -51,8 +51,9 @@ def main() -> int:
     client = orchestrator._milvus
 
     documents, relevant = _retrieval_corpus()
-    gold_user = f"recall5_gold_{os.getpid()}"
-    scale_user = f"recall5_scale_{os.getpid()}"
+    # 复审：金标与千条背景语料必须落在**同一用户**下，才能覆盖候选竞争。
+    # 分开用户时规模语料被 user_id 过滤掉，等于没测候选截断的影响。
+    user_id = f"recall5_same_user_{os.getpid()}"
     rng = random.Random(args.seed)
     fillers = ["项目操作案例", "终端命令输出", "文档片段摘要", "工具调用结果",
                "系统配置快照", "办公助手上下文", "服务日志片段", "用户操作行为"]
@@ -60,19 +61,20 @@ def main() -> int:
                                                 for _ in range(rng.randint(8, 20)))
             for i in range(args.scale)]
 
-    print(f"[2/3] 批量编码并播种：金标 {len(documents)} + 规模 {args.scale} ...", flush=True)
+    print(f"[2/3] 批量编码并播种（同一用户）：金标 {len(documents)} + 规模 {args.scale} ...",
+          flush=True)
     gold_vectors = embedding._provider.embed(documents)
     scale_vectors = embedding._provider.embed(docs)
     for doc, vec in zip(documents, gold_vectors, strict=True):
         create_memory(CreateMemoryRequest(entry=MemoryEntry(
             content=doc, memory_type=MemoryTypeTag.TOOL_CALL, task_type=TaskType.CODING,
-            source=MemorySource.MANUAL, user_id=gold_user, confidence=0.9,
+            source=MemorySource.MANUAL, user_id=user_id, confidence=0.9,
         )), milvus=client, embedding=_FixedVectorEmbedding([vec]))
     scale_embedding = _FixedVectorEmbedding(scale_vectors)
     for doc in docs:
         create_memory(CreateMemoryRequest(entry=MemoryEntry(
             content=doc, memory_type=MemoryTypeTag.DOCUMENT_CHUNK, task_type=TaskType.CODING,
-            source=MemorySource.MANUAL, user_id=scale_user, confidence=0.9,
+            source=MemorySource.MANUAL, user_id=user_id, confidence=0.9,
         )), milvus=client, embedding=scale_embedding)
 
     def measure(cap: int) -> dict:
@@ -81,7 +83,7 @@ def main() -> int:
         details = []
         for query, relevant_content in relevant:
             result = orchestrator.recall(RetrievalQuery(
-                query=query, user_id=gold_user, top_k=5))
+                query=query, user_id=user_id, top_k=5))
             contents = [item.content for item in result.items]
             r5 = relevant_content in contents
             r1 = bool(contents) and contents[0] == relevant_content
@@ -106,6 +108,7 @@ def main() -> int:
         "python_version": platform.python_version(),
         "scale": args.scale,
         "seed": args.seed,
+        "same_user": True,
         "embedding_backend": "local",
         "capped": capped,
         "unlimited": unlimited,

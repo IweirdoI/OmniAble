@@ -141,6 +141,9 @@ def test_milvus_hard_delete_bumps_generation():
     client.collection = "c"
     client.uri = "memory://unit"
     client._generation = 3
+    client._generation_lock = __import__("threading").Lock()
+    client._generation_path = None
+    client._generation_conn = None
     import src.knowledge.memory_service.milvus_client as mod
     original_ensure = mod.MilvusClient._ensure_connected
     original_get = mod.MilvusClient.get_by_id
@@ -181,6 +184,9 @@ def _flush_client(every: int) -> tuple[object, _FlushRecorder]:
     client.collection = "c"
     client.uri = "memory://unit"
     client._generation = 0
+    client._generation_lock = __import__("threading").Lock()
+    client._generation_path = None
+    client._generation_conn = None
     client._flush_every = every
     client._pending_writes = 0
     client._ensure_connected = lambda: None
@@ -223,4 +229,32 @@ def test_milvus_update_also_counts_toward_flush():
     client.get_by_id = lambda mid, include_embedding=False: {"memory_id": mid}
     client.update("m1", {"content": "新内容"})
     assert recorder.flushes == ["c"], "upsert 同样产生 growing segment，需计数"
+
+
+# ---------------------------------------------------------------------------
+# 写代跨客户端可见（复审：两个客户端连同一 Lite 库，A 删除后 B 仍读旧缓存）
+# ---------------------------------------------------------------------------
+
+def test_generation_is_shared_across_lite_clients(tmp_path):
+    from src.knowledge.memory_service.milvus_client import MilvusClient
+
+    db = tmp_path / "shared.db"
+    client_a = MilvusClient(uri=str(db))
+    client_b = MilvusClient(uri=str(db))
+    try:
+        assert client_b.generation == client_a.generation == 0
+        client_a._bump_generation()  # 等价于 A 的 insert/update/delete
+        # B 未做任何本地写入，但必须观察到 A 的写代，从而使候选池缓存失效
+        assert client_b.generation == 1
+        client_b._bump_generation()
+        assert client_a.generation == 2
+    finally:
+        client_a.close()
+        client_b.close()
+    # 同一库的新客户端仍能读到持久计数（模拟进程重启后的另一个客户端）
+    client_c = MilvusClient(uri=str(db))
+    try:
+        assert client_c.generation == 2
+    finally:
+        client_c.close()
 

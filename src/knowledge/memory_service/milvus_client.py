@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import sqlite3
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -101,6 +103,17 @@ metadata 的特殊性：注意列表中包含 metadata（JSON类型）。
         default_every = "64" if is_lite else "0"
         self._flush_every = int(os.getenv("OS_AGENT_MILVUS_FLUSH_EVERY", default_every))
         self._pending_writes = 0
+        # TASK-007 复审：写代计数必须是跨客户端可见的。Lite 下多个客户端
+        # 连接同一库时，仅进程内计数会让另一个客户端在 TTL 内继续命中旧
+        # 候选池。这里用库旁 SQLite 边车保存持久计数：任一客户端写入递增，
+        # 其他客户端读取 generation 时即可观察到并让缓存失效。
+        self._generation_lock = threading.Lock()
+        self._generation_path: Path | None = (
+            Path(f"{uri}.gen.db")
+            if is_lite and not str(uri).lower().startswith("memory://")
+            else None
+        )
+        self._generation_conn: sqlite3.Connection | None = None
         self.vector_dim = vector_dim
         self.client = client
         # 连接延迟到首次实际操作时进行，避免 Milvus 不可达时整个服务起不来（#4）。
@@ -148,14 +161,68 @@ metadata 的特殊性：注意列表中包含 metadata（JSON类型）。
         self._ensure_connected()
         row = self._build_row(memory_id, content, embedding, metadata)
         self.client.insert(collection_name=self.collection, data=[row])
-        self._generation += 1
+        self._bump_generation()
         self._after_write()
         return True
 
     @property
     def generation(self) -> int:
-        """写代计数：任何写操作递增，供上层只读缓存（词面候选池）失效。"""
+        """写代计数：任何写操作（含其他客户端）递增，供只读缓存失效。"""
+        if self._generation_path is not None:
+            with self._generation_lock:
+                self._ensure_generation_store()
+                assert self._generation_conn is not None
+                row = self._generation_conn.execute(
+                    "SELECT value FROM generation WHERE id = 1").fetchone()
+                if row is not None:
+                    self._generation = int(row[0])
         return self._generation
+
+    def _ensure_generation_store(self) -> None:
+        """惰性建立写代边车库（仅 Lite；服务端 Milvus 无需跨进程计数）。"""
+        if self._generation_path is None or self._generation_conn is not None:
+            return
+        self._generation_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(
+            str(self._generation_path), check_same_thread=False, timeout=10)
+        try:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS generation ("
+                " id INTEGER PRIMARY KEY CHECK (id = 1),"
+                " value INTEGER NOT NULL)")
+            conn.execute(
+                "INSERT OR IGNORE INTO generation(id, value) VALUES(1, 0)")
+            conn.commit()
+        except Exception:
+            conn.close()
+            raise
+        self._generation_conn = conn
+
+    def _bump_generation(self) -> None:
+        with self._generation_lock:
+            self._generation += 1
+            if self._generation_path is None:
+                return
+            self._ensure_generation_store()
+            assert self._generation_conn is not None
+            self._generation_conn.execute(
+                "UPDATE generation SET value = value + 1 WHERE id = 1")
+            self._generation_conn.commit()
+            row = self._generation_conn.execute(
+                "SELECT value FROM generation WHERE id = 1").fetchone()
+            if row is not None:
+                self._generation = max(self._generation, int(row[0]))
+
+    def close(self) -> None:
+        """关闭底层连接与写代边车（幂等）。"""
+        with self._generation_lock:
+            if self._generation_conn is not None:
+                self._generation_conn.close()
+                self._generation_conn = None
+        client = self.client
+        if client is not None and hasattr(client, "close"):
+            client.close()
+            self.client = None
 
     def _after_write(self) -> None:
         """按写入次数定期 flush，避免 growing segment 堆积拖慢检索。
@@ -355,7 +422,7 @@ metadata 的特殊性：注意列表中包含 metadata（JSON类型）。
             updated["embedding"] = new_embedding
 
         self.client.upsert(collection_name=self.collection, data=[updated])
-        self._generation += 1
+        self._bump_generation()
         self._after_write()
         return True
 
@@ -380,7 +447,7 @@ metadata 的特殊性：注意列表中包含 metadata（JSON类型）。
             filter=f'memory_id == "{self._escape(memory_id)}"',
         )
         # TASK-007 复审：硬删除同样递增写代——否则词面候选池缓存返回旧记录
-        self._generation += 1
+        self._bump_generation()
         return True
 
     def delete_by_filters(self, filters: dict[str, Any], soft: bool = True) -> list[str]:

@@ -1,0 +1,127 @@
+{
+  "generated_at": "2026-12-02T10:28:15",
+  "git_commit": "283ef2df8fe2ca1a7a184ee99acc77865115aa89",
+  "os": "Windows-10-10.0.19044-SP0",
+  "python_version": "3.12.10",
+  "scale": 1000,
+  "seed": 42,
+  "same_user": true,
+  "embedding_backend": "local",
+  "capped": {
+    "cap": 40,
+    "recall_at_5": 0.9,
+    "hit_at_1": 0.9,
+    "sample_size": 10,
+    "details": [
+      {
+        "query": "pip 镜像怎么设置",
+        "recall5": true,
+        "hit1": true
+      },
+      {
+        "query": "ROS2 安装教程",
+        "recall5": false,
+        "hit1": false
+      },
+      {
+        "query": "SSH 免密配置",
+        "recall5": true,
+        "hit1": true
+      },
+      {
+        "query": "conda 环境怎么创建",
+        "recall5": true,
+        "hit1": true
+      },
+      {
+        "query": "Docker 端口映射",
+        "recall5": true,
+        "hit1": true
+      },
+      {
+        "query": "pip 镜像怎么配置",
+        "recall5": true,
+        "hit1": true
+      },
+      {
+        "query": "星河笔记日志路径在哪",
+        "recall5": true,
+        "hit1": true
+      },
+      {
+        "query": "终端报 Address already in use 该怎么办",
+        "recall5": true,
+        "hit1": true
+      },
+      {
+        "query": "星河笔记周会谁负责、什么日期",
+        "recall5": true,
+        "hit1": true
+      },
+      {
+        "query": "星河笔记现在用哪个端口",
+        "recall5": true,
+        "hit1": true
+      }
+    ]
+  },
+  "unlimited": {
+    "cap": 10000,
+    "recall_at_5": 0.9,
+    "hit_at_1": 0.9,
+    "sample_size": 10,
+    "details": [
+      {
+        "query": "pip 镜像怎么设置",
+        "recall5": true,
+        "hit1": true
+      },
+      {
+        "query": "ROS2 安装教程",
+        "recall5": false,
+        "hit1": false
+      },
+      {
+        "query": "SSH 免密配置",
+        "recall5": true,
+        "hit1": true
+      },
+      {
+        "query": "conda 环境怎么创建",
+        "recall5": true,
+        "hit1": true
+      },
+      {
+        "query": "Docker 端口映射",
+        "recall5": true,
+        "hit1": true
+      },
+      {
+        "query": "pip 镜像怎么配置",
+        "recall5": true,
+        "hit1": true
+      },
+      {
+        "query": "星河笔记日志路径在哪",
+        "recall5": true,
+        "hit1": true
+      },
+      {
+        "query": "终端报 Address already in use 该怎么办",
+        "recall5": true,
+        "hit1": true
+      },
+      {
+        "query": "星河笔记周会谁负责、什么日期",
+        "recall5": true,
+        "hit1": true
+      },
+      {
+        "query": "星河笔记现在用哪个端口",
+        "recall5": true,
+        "hit1": true
+      }
+    ]
+  },
+  "recall_parity": true
+}

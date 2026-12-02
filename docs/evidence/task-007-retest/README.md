@@ -111,18 +111,29 @@ segments 需逐段扫描**。隔离实测（1,000 行、同机、同一查询）
 报告：`milvus-lite-flush-reps30.json`。**Milvus Lite 完整 recall P95
 368.53ms ≤ 500ms 验收口径。**
 
-### 3. 候选上限调参后的同口径 Recall@5
+### 3. 候选上限调参后的同口径 Recall@5（同用户候选竞争）
 
-`scripts/task007_recall5_check.py`：固定金标 + 1,000 条规模语料、同一
-BGE-M3 编码与完整 recall 链路，仅切换 `LEXICAL_HIT_LIMIT`：
+`scripts/task007_recall5_check.py`：固定金标（10 条查询）与 1,000 条背景
+语料**播种在同一用户下**（复审：分开用户时规模语料被 `user_id` 过滤，
+等于未覆盖候选竞争），同一 BGE-M3 编码与完整 recall 链路，仅切换
+`LEXICAL_HIT_LIMIT`：
 
 | 配置 | Recall@5 | Hit@1 |
 | --- | ---: | ---: |
 | cap=40（默认） | 0.9 | 0.9 |
 | cap=10000（不限） | 0.9 | 0.9 |
 
-口径一致（不降召回）：**True**。报告
-`benchmarks/results/task007_recall5_check_20261201-201037.json`。
+口径一致（不降召回）：**True**。报告 `recall5-same-user-1000.json`。
+此前分开用户的结果保留为 `recall5-separate-users-1000.json` 仅作对照。
+
+### 4. 跨客户端写代可见（复审：两客户端连同一 Lite 库）
+
+写代计数原先仅存进程内：客户端 A 删除记录后，客户端 B 在原生 TTL（15s）
+内仍命中旧词面候选池。现 Lite 下写代持久化到库旁 `<uri>.gen.db` 边车
+（SQLite 单行计数）：任一客户端 insert/update/delete 递增，其他客户端
+读取 `generation` 时观察到变化并使缓存失效。服务端 Milvus 保持进程内
+计数（无共享文件）。回归：`test_generation_is_shared_across_lite_clients`
+（A 递增后 B 立即可见，重启后的新客户端仍读到持久值）。
 
 ## 结论与遗留
 
