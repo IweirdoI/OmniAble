@@ -102,6 +102,7 @@ try {
         Write-Host 'Select the new synthetic form. Enter a fictional product and quantity, then submit within 60 seconds. Hold Escape to stop.'
         Wait-PracticeFocus $target
         $before = Get-OrderReceipt $target
+        Write-Host 'Recording ready. Submit the synthetic order in the selected window.'
         $clock = [Diagnostics.Stopwatch]::StartNew()
         do {
             Start-Sleep -Milliseconds 150

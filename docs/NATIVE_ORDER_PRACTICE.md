@@ -21,12 +21,14 @@ powershell.exe -NoProfile -STA -File scripts/native_order_practice.ps1 -Mode Rep
 ```powershell
 powershell.exe -NoProfile -STA -File scripts/native_order_practice.ps1 -Mode VerifyScope
 powershell.exe -NoProfile -STA -File scripts/native_order_practice.ps1 -Mode Verify
+powershell.exe -NoProfile -STA -File scripts/verify_native_order_cli.ps1
 ```
 
 - `VerifyScope` 读取实际 WPF 窗口标识、控件 ID 和密码属性，并检查后台窗口拒绝进入写操作。此检查不切换前台。
 - `Verify` 仅操作自己创建的虚构窗口，验证录制模板、无写入预览、移动缩放后的第二行、焦点切换、歧义、密码和缺少回执。需可独立使用的前台 Windows 会话。
 - 2026-12-03 在本机 Windows 交互桌面，`Verify` 连续两次通过全部七项。真实 WPF 订单经过录制生成参数槽，预览前后回执不变，移动缩放后回放第二行并读到新回执，密码与歧义控件被拒绝，切到另一个窗口后不写入，缺少回执时进入待核对。`VerifyScope` 也确认了窗口身份、五个控件的 ID 和原生密码标记。
-- 独立的交互式 `Record` / `Replay` 命令还未跑完，录制窗口失焦或等待提交超时，未保存模板。锁屏和高权限界面仍待实测，浏览器批量入口未接线。Clerk 保持进行中。
+- 独立的 `Record` / `Replay` 命令也通过真实进程端到端验证。录制保存了只含槽位的临时 JSON。新的回放进程读取该模板，先预览预期目标、商品和数量，拒绝时不执行，批准后返回 `verified` 和新回执 ID。测试使用 UIA 驱动虚构窗口，未安排人员试用。
+- 锁屏和高权限界面仍待实测，浏览器批量入口未接线。Clerk 保持进行中。
 - 本机旧环境变量 `LIB` 指向已不存在的 Visual C++ 目录。运行验证前只在本次终端清除该变量，Windows 账户配置未改动。
 
 实现与脚本由 123456s-ai 贡献，Codex 辅助实现和验证。复用仓库流程模板与 Windows 内置组件，未增加依赖或第三方素材。
