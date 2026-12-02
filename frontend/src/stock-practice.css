@@ -1,0 +1,54 @@
+/* 文创备货与缺货接管模拟（StockPractice）样式。复用全局 CSS 变量与
+   .project-actions/.project-button/.sr-only（见 style.css / project-library.css）。 */
+.stock-practice {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px;
+  background: var(--bg);
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.stock-practice h3, .stock-practice h4 { margin: 0; }
+.stock-practice p { margin: 0; color: var(--muted); line-height: 1.6; }
+.stock-practice-header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: start; }
+.stock-practice-header p { margin-top: 4px; }
+.stock-practice-badge {
+  border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 10px;
+  font-size: 12px; color: var(--muted); white-space: nowrap;
+}
+.stock-practice-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 13px; color: var(--muted); }
+.stock-practice-meta strong { color: var(--text); }
+.stock-practice-meta progress { flex: 1 1 120px; min-width: 80px; max-width: 260px; height: 8px; }
+.stock-practice-bom { width: 100%; border-collapse: collapse; font-size: 14px; }
+.stock-practice-bom :is(th, td) { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--border-soft); overflow-wrap: anywhere; }
+.stock-practice-bom th { color: var(--muted); font-weight: 600; font-size: 13px; }
+.stock-practice-bom tbody tr.done-row td { color: var(--success); }
+.stock-practice-bom small { display: block; color: var(--muted); }
+.stock-practice-status { color: var(--text); }
+.stock-practice-error { color: var(--danger); background: var(--danger-bg); padding: 8px 12px; border-radius: 8px; }
+.stock-practice-decision {
+  border: 1px solid var(--warning); border-radius: var(--radius); padding: 12px;
+  background: var(--warning-bg); display: grid; gap: 10px;
+}
+.stock-practice-decision fieldset {
+  margin: 0; padding: 8px 12px; border: 1px solid var(--border-soft);
+  border-radius: 8px; display: grid; gap: 6px; min-width: 0;
+}
+.stock-practice-decision legend { color: var(--text); font-size: 13px; padding: 0 4px; }
+.stock-practice-alt { display: flex; align-items: center; gap: 8px; }
+.stock-practice-alt em { color: var(--danger); font-style: normal; }
+.stock-practice-shortage { color: var(--text); }
+.stock-practice-chosen { color: var(--success); }
+.stock-practice-result {
+  border: 1px solid var(--success); border-radius: var(--radius); padding: 12px;
+  background: var(--success-bg); display: grid; gap: 8px;
+}
+.stock-practice-result h4 { color: var(--success); }
+.stock-practice-stock span { margin-right: 10px; }
+.stock-practice-log ol { margin: 6px 0 0; padding-left: 20px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+
+@media (max-width: 600px) {
+  .stock-practice-bom :is(th, td) { padding: 6px 4px; }
+  .stock-practice-bom :is(th, td):last-child { white-space: nowrap; }
+}

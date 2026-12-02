@@ -29,6 +29,12 @@
 .project-select-list > button:hover, .project-rows > button:hover { background: var(--panel-raised); }
 .project-select-list > [aria-pressed='true'], .project-rows > [aria-pressed='true'] { border-color: var(--accent); background: var(--panel-raised); }
 .project-select-list > .project-import-link { color: var(--accent); }
+.project-practice-links { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.project-practice-links button {
+  border: 1px solid var(--border-soft); background: transparent; color: var(--accent);
+  border-radius: 999px; min-height: 36px; padding: 6px 10px; font-size: 13px;
+}
+.project-practice-links button:hover:not(:disabled) { border-color: var(--accent); background: var(--panel-raised); }
 .project-shortcuts { border-top: 1px solid var(--border-soft); padding-top: 12px; }
 .project-shortcuts button { text-align: left; }
 .project-main { min-width: 0; padding: clamp(18px, 3vw, 40px); }

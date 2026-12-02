@@ -99,7 +99,7 @@ export default {
     <section class="outbound-expression" data-testid="outbound-expression" aria-labelledby="outbound-expression-heading">
       <header>
         <div>
-          <h3 id="outbound-expression-heading">对外表达审核（本地模拟）</h3>
+          <h3 id="outbound-expression-heading" tabindex="-1">对外表达审核（本地模拟）</h3>
           <p>原始意图 → 可审核草稿 → 本人确认 → 模拟外发</p>
         </div>
         <span class="outbound-badge">语音不可用 · 文字流程</span>

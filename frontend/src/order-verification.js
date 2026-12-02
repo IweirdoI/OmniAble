@@ -112,12 +112,12 @@ export default {
     }
 
     function submit() {
-      if (receipt.value?.sourceVersion === acceptedVersion.value) {
-        message.value = '此结果已提交；重复确认不会产生第二次结果。'
-        return
-      }
       if (stale.value) {
         message.value = `来源已更新到 v${latestVersion.value}，请重新复核后再提交。`
+        return
+      }
+      if (receipt.value?.sourceVersion === acceptedVersion.value) {
+        message.value = '此结果已提交；重复确认不会产生第二次结果。'
         return
       }
       if (errors.value.length) {
@@ -147,7 +147,7 @@ export default {
     <section class="order-verification" data-testid="order-verification" aria-labelledby="order-verification-heading">
       <header>
         <div>
-          <h3 id="order-verification-heading">提交前字段核验</h3>
+          <h3 id="order-verification-heading" tabindex="-1">提交前字段核验</h3>
           <p>当前订单 DEMO-01 · 客户确认单 v{{ latestVersion }}</p>
         </div>
         <span class="order-verification-badge" :data-stale="stale">{{ stale ? '来源有更新，需复核' : '来源已核对' }}</span>

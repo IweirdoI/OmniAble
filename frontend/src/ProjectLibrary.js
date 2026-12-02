@@ -7,17 +7,19 @@ import MemoryLifecycle from './MemoryLifecycle.js'
 import OrderVerification from './order-verification.js'
 import SubtitleCorrection from './subtitle-correction.js'
 import OutboundExpression from './outbound-expression.js'
+import StockPractice from './StockPractice.js'
 import { createOrderPractice, orderDraftName, orderPracticeId, orderSourceName } from './order-practice.js'
 import './project-library.css'
 
 export default {
-  components: { MemoryLifecycle, OrderVerification, SubtitleCorrection, OutboundExpression },
+  components: { MemoryLifecycle, OrderVerification, SubtitleCorrection, OutboundExpression, StockPractice },
   props: { user: String, live: Boolean, visible: Boolean, busyChat: Boolean },
   emits: ['chat', 'workspace', 'ingest', 'memory', 'ask', 'forget'],
   setup(props, { emit }) {
     const projects = ref([]), activeId = ref(''), view = ref('files'), folder = ref(''), query = ref('')
     const selectedId = ref(''), chosenVersion = ref(null), form = ref(null)
     const error = ref(''), status = ref(''), busy = ref(false)
+    const stockOpened = ref(false), showStock = ref(false)
     let loadedSnapshot
     const project = computed(() => projects.value.find(item => item.id === activeId.value))
     const folders = computed(() => [...new Set(project.value?.files.map(file => file.folder) || [])].sort())
@@ -40,7 +42,10 @@ export default {
     })
     const visibleNotesForSource = computed(() => project.value?.notes.filter(item => item.sourceId === source.value?.id) || [])
     const clearDetail = () => { selectedId.value = ''; chosenVersion.value = null; form.value = null }
-    const selectProject = id => { activeId.value = id; folder.value = ''; query.value = ''; view.value = 'files'; clearDetail() }
+    const selectProject = id => {
+      showStock.value = false
+      activeId.value = id; folder.value = ''; query.value = ''; view.value = 'files'; clearDetail()
+    }
     const switchView = next => { view.value = next; query.value = ''; clearDetail() }
     const reload = () => {
       try {
@@ -89,6 +94,7 @@ export default {
       commit(projects.value.map(item => item.id === current.id ? { ...item, ...changes } : item), message)
     }
     const openForm = async data => {
+      showStock.value = false
       error.value = ''; form.value = data
       await nextTick()
       document.getElementById('project-form-heading')?.focus({ preventScroll: false })
@@ -98,16 +104,31 @@ export default {
       commit([...projects.value, item], '项目已创建。')
       selectProject(item.id)
     })
-    const openOrderPractice = () => run(async () => {
+    const openOrderPractice = focusId => run(async () => {
       const existing = projects.value.find(item => item.id === orderPracticeId)
       const item = existing || createOrderPractice(projects.value)
       if (!existing) commit([...projects.value, item], '已载入虚构练习资料。')
       selectProject(item.id)
-      const draftFile = item.files.find(file => file.name === '待核验订单.md')
+      const draftFile = item.files.find(file => file.name === orderDraftName)
       if (draftFile) selectFile(draftFile.id)
       await nextTick()
-      document.getElementById(draftFile ? 'project-file-heading' : 'project-home-title')?.focus()
+      const heading = focusId ? document.getElementById(focusId) : null
+      if (focusId && !heading) status.value = '当前练习资料不完整，请核对项目文件。'
+      const target = heading || document.getElementById(draftFile ? 'project-file-heading' : 'project-home-title')
+      target?.focus()
     })
+    const openStockPractice = async () => {
+      form.value = null
+      stockOpened.value = true
+      showStock.value = true
+      await nextTick()
+      document.getElementById('stock-practice-heading')?.focus()
+    }
+    const closeStockPractice = async () => {
+      showStock.value = false
+      await nextTick()
+      document.getElementById('open-stock-practice')?.focus()
+    }
     const upload = () => run(async () => {
       const current = project.value, input = form.value
       if (!input.file) throw new Error('请选择一份文本文件。')
@@ -198,7 +219,8 @@ export default {
       orderSource, orderDraft, showOrderVerification, showSubtitleCorrection, showOutboundExpression,
       form, error, status, busy, sharePreview, visibleNotesForSource, currentNoteSource, noteSource, hasNoteVersion,
       views: [['files', '文件'], ['wiki', '知识页'], ['memory', '记忆流转']], projectFileAccept, selectProject, switchView, selectFile, selectNote,
-      openForm, makeProject, openOrderPractice, upload, createNote, editNote, adoptLatest, persistNote, deleteFile, changeFolder, deleteNote, deleteProject,
+      openForm, makeProject, openOrderPractice, stockOpened, showStock, openStockPractice, closeStockPractice,
+      upload, createNote, editNote, adoptLatest, persistNote, deleteFile, changeFolder, deleteNote, deleteProject,
       exportSelected, readBundle, confirmImport, ask, noteStatus, dateLabel }
   },
   template: `
@@ -208,7 +230,13 @@ export default {
         <div class="project-select-list">
           <button type="button" v-for="item in projects" :key="item.id" :aria-pressed="item.id === activeId" :disabled="busy" @click="selectProject(item.id)">{{ item.name }} <small>{{ item.files.length }}</small></button>
           <button type="button" class="project-import-link" @click="openForm({kind:'import', file:null, preview:null})" :disabled="busy">导入项目分享包</button>
-          <button type="button" class="project-import-link" @click="openOrderPractice" :disabled="busy">打开订单核验练习</button>
+          <button type="button" class="project-import-link" @click="openOrderPractice()" :disabled="busy">打开订单核验练习</button>
+          <div class="project-practice-links" role="group" aria-label="岗位练习入口">
+            <button type="button" :disabled="busy" @click="openOrderPractice('order-verification-heading')">订单资料核验</button>
+            <button type="button" :disabled="busy" @click="openOrderPractice('subtitle-correction-heading')">客户改单沟通</button>
+            <button type="button" :disabled="busy" @click="openOrderPractice('outbound-expression-heading')">审核后回复客户</button>
+            <button id="open-stock-practice" type="button" :disabled="busy" @click="openStockPractice">备货与缺货接管</button>
+          </div>
         </div>
         <div class="project-shortcuts">
           <button type="button" @click="$emit('chat')">去对话 →</button>
@@ -219,12 +247,15 @@ export default {
       <div class="project-main">
         <header class="project-header">
           <div><h1 id="project-home-title" tabindex="-1">项目资料</h1><p>{{ project ? project.name : '把原始资料整理成可以回查来源的项目知识。' }}</p></div>
-          <div class="project-actions" v-if="project">
+          <button v-if="showStock" type="button" class="project-button" @click="closeStockPractice">返回项目资料</button>
+          <div class="project-actions" v-else-if="project">
             <button type="button" class="project-button" @click="openForm({kind:'share', fileIds:[]})" :disabled="busy || !project.files.length">共享文件</button>
             <button type="button" class="project-button primary" @click="switchView('files'); openForm({kind:'upload', folder:folder || '未分类', file:null})" :disabled="busy">＋ 添加文件</button>
           </div>
         </header>
         <p v-if="error" class="project-error" role="alert">{{ error }}</p><p v-if="status" class="project-status" role="status">{{ status }}</p>
+        <div v-if="stockOpened" v-show="showStock"><StockPractice /></div>
+        <div v-show="!showStock">
         <section v-if="form" class="project-form" aria-labelledby="project-form-heading">
           <header><h2 id="project-form-heading" tabindex="-1">{{ {new:'新建项目',upload:'添加文件',version:'新增文件版本',move:'移动到目录',note:'编辑知识卡',share:'生成分享包',import:'导入项目'}[form.kind] }}</h2><button type="button" class="project-button" @click="form = null" :disabled="busy">取消</button></header>
           <form v-if="form.kind === 'new'" @submit.prevent="makeProject">
@@ -305,6 +336,7 @@ export default {
           </div>
           <footer class="project-footer"><span>资料保存在此浏览器 · 用分享包传给队友</span><button type="button" class="project-button" @click="$emit('ingest')">接入 PDF、Word 或图片</button><button type="button" class="project-button danger" @click="deleteProject" :disabled="busy">删除本机项目</button></footer>
         </template>
+        </div>
       </div>
     </main>
   `,
