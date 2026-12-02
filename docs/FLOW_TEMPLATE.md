@@ -80,7 +80,7 @@
 | 控件定位语义 | 路线图第 41 行（UI Automation 语义优先） |
 | 记录模板 | [Linnea 的 TASK-035](TEAM_STATUS.md) 合成办公场景可基于本格式 |
 | 批量录入 | TASK-030（按模板批量录入并核对每行提交结果） |
-| 原生窗口 | TASK-036 |
+| 原生窗口 | [TASK-036 合成原生表单](NATIVE_ORDER_PRACTICE.md) |
 
 ## 7 验收样例
 
