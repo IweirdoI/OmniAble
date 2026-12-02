@@ -57,6 +57,6 @@
 | TASK-049 | [P2][设计] 团队岗位资料共享、版本与撤销访问 | 已完成 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/69 | 20261128-215542 |
 | TASK-050 | [P0] 手机端发起任务、确认与接管 | 待审查 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/70 | 20261201-195124 |
 | TASK-051 | [P1] 接入文创备货和缺货接管模拟工作台 | 已完成 | Linnea | https://github.com/IweirdoI/OmniAble/issues/93 | 20261202-124500 |
-| TASK-052 | [P2] 接入远程接待和现场接管模拟练习 | 待开始 |  | https://github.com/IweirdoI/OmniAble/issues/94 | 20261201-235652 |
+| TASK-052 | [P2] 接入远程接待和现场接管模拟练习 | 待审查 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/94 | 20261203-000641 |
 
 <!-- clerk:end tasks -->
