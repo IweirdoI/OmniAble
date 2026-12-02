@@ -809,7 +809,9 @@ def recover_agent_tasks(user_id: str) -> dict[str, Any]:
 
     return {"user_id": user_id,
             "recovered": task_store.passivate_running(
-                user_id, skip_keys=active_task_keys())}
+                user_id,
+                # 活检查而非快照：快照读取后新开始的执行不得被误标 unknown
+                is_active=lambda u, t: (u, t) in active_task_keys())}
 
 
 # CORS：绝不将 allow_origins 设为 "*" 同时 allow_credentials=True（无效且不安全的组合）。

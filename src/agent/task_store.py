@@ -23,7 +23,7 @@ import os
 import sqlite3
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 DEFAULT_DB_PATH = "data/agent_tasks.db"
@@ -382,13 +382,19 @@ class TaskStore:
     # -- 重启恢复 -----------------------------------------------------------
 
     def passivate_running(self, user_id: str | None = None, *,
-                          skip_keys: set[tuple[str, str]] | None = None
+                          skip_keys: set[tuple[str, str]] | None = None,
+                          is_active: Callable[[str, str], bool] | None = None
                           ) -> list[dict[str, Any]]:
         """重启恢复：遗留 running 任务 → suspended（明细"重启后中断"），
         其 running/unknown 步骤 → unknown（结果未知，不冒充成功/失败）。
 
         skip_keys：当前进程仍在执行的 (user_id, task_id)——同进程活跃执行
         不是遗留，必须跳过（复审项：首次查询触发 recover 不得误伤活跃运行）。
+
+        is_active：逐行活检查（而非调用方先前拍的快照）。恢复请求读取活跃
+        集合后、真正扫描前可能有新执行开始并提交认领；只比对旧快照会把
+        新任务误标 unknown（复审实测竞态）。传入活检查后，每行在扫描时
+        重新判断，且判断与状态更新都在本存储锁内，新认领无法插入。
         """
         skip = skip_keys or set()
         affected: list[dict[str, Any]] = []
@@ -399,7 +405,10 @@ class TaskStore:
             params: dict[str, Any] = {"u": user_id} if user_id else {}
             rows = self._conn.execute(query, params).fetchall()
             for row in rows:
-                if (row["user_id"], row["id"]) in skip:
+                key = (row["user_id"], row["id"])
+                if key in skip:
+                    continue
+                if is_active is not None and is_active(*key):
                     continue
                 self._conn.execute(
                     "UPDATE tasks SET status = 'suspended',"

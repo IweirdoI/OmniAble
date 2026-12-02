@@ -666,3 +666,35 @@ def test_claim_boundary_recover_keeps_active_step_running(stores):
     assert final["status"] == "ready"
     assert store.get_step("alice", task["id"], "collect")["status"] == "done"
 
+
+def test_stale_active_snapshot_recover_still_skips_new_run(stores):
+    """恢复先拍活跃快照、执行随后开始：旧快照不得把新步骤标 unknown。
+
+    复审竞态序列：recover 读取 active_task_keys()（空）→ 另一个请求开始
+    执行并提交认领 → recover 用旧快照扫描，把 running 步骤标 unknown，
+    原请求回 409。修复后 recover 传 is_active 活检查，逐行重新判断。
+    """
+    store, _ = stores
+    from src.agent.task_runner import active_task_keys
+
+    task = _delegate_task(store, ["collect"])
+    stale_snapshot = active_task_keys()  # recover 在执行开始前读取
+    recovered_in_window = []
+
+    original = store.mark_step_running
+
+    def claim_then_recover(*args, **kwargs):
+        result = original(*args, **kwargs)
+        # 认领已提交；恢复此时才真正扫描（使用过期的空快照）
+        recovered_in_window.append(store.passivate_running(
+            "alice", skip_keys=stale_snapshot,
+            is_active=lambda u, t: (u, t) in active_task_keys()))
+        return result
+
+    store.mark_step_running = claim_then_recover
+    step = TaskRunner(store).run_step("alice", task["id"], "collect")
+    assert step["status"] == "done"
+    assert recovered_in_window == [[]], "旧快照不得覆盖活检查结果"
+    assert store.get_task("alice", task["id"])["status"] == "ready"
+    assert store.get_step("alice", task["id"], "collect")["status"] == "done"
+
