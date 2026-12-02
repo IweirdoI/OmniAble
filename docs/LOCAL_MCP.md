@@ -61,10 +61,14 @@ python -m pytest tests/test_local_mcp.py tests/test_plugin_host.py tests/test_pl
 2026-12-01，Windows、Python 3.12、本地主线 `56458a3`。真实 stdio 子进程、临时 Ed25519
 签名包及 SQLite；不使用模型替身来代替协议或权限验证。
 
-针对性回归：117 项通过（MCP、宿主、签名包、动作分发、保留边界及离线配置），包括中文
+针对性回归：120 项通过（MCP、宿主、签名包、动作分发、保留边界及离线配置），包括中文
 参数、默认禁止启动、运行策略裁剪、越权工具/只读标注不提升权限、版本/Schema 不符、超大
 消息、超时、异常退出、服务端请求、资源链接拒绝、执行中停用、关闭清理和环境不透传密钥。
 既有 FastAPI/Pydantic 弃用警告及重复 ZIP 测试警告如实保留。
+
+送审后自查确认：合法 `_id` 参数不能覆盖绑定工具名（已随 #89 合并修复，本次保留该实现
+与回归）；本次补齐已收到目录变更时在发送下一次请求前阻止调用，以及异常握手能力字段
+返回可读协议错误并清理进程的两项回归。
 
 探针的实际输出应包含 `ok`、`signed_package_verified`、`unicode_dispatch_passed`、
 `disable_removed_actions`、`process_stopped`、`temporary_workdir_removed` 均为 true。

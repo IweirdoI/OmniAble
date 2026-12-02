@@ -213,3 +213,28 @@ def test_changed_installed_manifest_is_rejected_before_process_start(setup_provi
     with pytest.raises(MCPError, match="快照"):
         provider.start()
     assert provider._process is None
+
+
+def test_already_received_catalog_change_blocks_before_sending_call(setup_provider, monkeypatch):
+    notification = '\n        if method == "tools/list":\n            print(json.dumps({"jsonrpc":"2.0", "method":"notifications/tools/list_changed"}), flush=True)\n'
+    _, provider = setup_provider(transform=lambda s: s.replace('\n\nif __name__', notification + '\n\nif __name__'))
+    provider.start()
+    deadline = time.monotonic() + 2
+    while provider._messages.empty() and time.monotonic() < deadline:
+        time.sleep(.01)
+    assert not provider._messages.empty()
+    sent = []
+    original = provider._send
+    def send(message, deadline):
+        sent.append(message.get("method"))
+        return original(message, deadline)
+    monkeypatch.setattr(provider, "_send", send)
+    assert provider.call("echo", {"text": "x"})[0] is False
+    assert "tools/call" not in sent
+    assert get_action(NAME) is None
+
+
+def test_malformed_capabilities_report_protocol_error(setup_provider):
+    _, provider = setup_provider(transform=lambda s: s.replace('"capabilities": {"tools": {}}', '"capabilities": None'))
+    with pytest.raises(MCPError, match="版本或工具能力"):
+        provider.start()
