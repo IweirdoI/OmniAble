@@ -31,6 +31,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from src.agent.actions import Action, register_action, unregister_action
+from src.common.data_paths import data_root
 from src.plugin_package import PluginPackageError, VerifiedPackage, verify_plugin
 
 HOST_API_VERSION = "1.0.0"
@@ -280,12 +281,25 @@ class PluginHost:
         if allow_trusted_python and allow_trusted_stdio:
             raise ValueError("开发执行后端只能显式选择一个。")
         root = Path(project_root) if project_root else Path.cwd()
-        self.plugins_dir = Path(plugins_dir) if plugins_dir else root / DEFAULT_PLUGINS_DIR
+        configured_plugins = plugins_dir or os.getenv("OS_AGENT_PLUGINS_DIR")
+        if configured_plugins:
+            self.plugins_dir = Path(configured_plugins)
+        elif data_root() is not None:
+            self.plugins_dir = data_root() / "plugins"
+        else:
+            self.plugins_dir = root / DEFAULT_PLUGINS_DIR
         self.plugins_dir.mkdir(parents=True, exist_ok=True)
-        resolved_db = Path(db_path) if db_path else (
-            root / DEFAULT_DB_PATH if project_root else
-            Path(os.getenv("OS_AGENT_PLUGIN_DB") or DEFAULT_DB_PATH))
+        configured_db = db_path or os.getenv("OS_AGENT_PLUGIN_DB")
+        if configured_db:
+            resolved_db = Path(configured_db)
+        elif data_root() is not None:
+            resolved_db = data_root() / "plugin_host.db"
+        elif project_root:
+            resolved_db = root / DEFAULT_DB_PATH
+        else:
+            resolved_db = Path(DEFAULT_DB_PATH)
         resolved_db.parent.mkdir(parents=True, exist_ok=True)
+        self.path = resolved_db
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(str(resolved_db), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row

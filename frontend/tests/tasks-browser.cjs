@@ -12,9 +12,14 @@ const base = process.env.FRONTEND_TEST_URL || 'http://127.0.0.1:5174'
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } })
     page = await context.newPage()
     page.setDefaultTimeout(15000)
-    const errors = [], posts = []
+    const errors = [], posts = [], creates = []
     page.on('pageerror', error => errors.push(error.message))
-    page.on('request', request => { if (request.method() === 'POST' && request.url().includes('/agent/tasks')) posts.push(request.url()) })
+    page.on('request', request => {
+      if (request.method() !== 'POST' || !request.url().includes('/agent/tasks')) return
+      posts.push(request.url())
+      // 创建请求计数只认 POST /agent/tasks（恢复检查 recover 等子路径不算重发）
+      if (/\/agent\/tasks$/.test(new URL(request.url()).pathname)) creates.push(request.url())
+    })
     await page.goto(`${base}/?view=chat`)
     await page.waitForFunction(() => document.querySelector('[data-testid=connection-button]')?.textContent.includes('已连接'))
     await page.getByRole('button', { name: '打开菜单', exact: true }).click()
@@ -65,12 +70,12 @@ const base = process.env.FRONTEND_TEST_URL || 'http://127.0.0.1:5174'
     assert.match(await page.getByTestId('task-detail').innerText(), /你已亲自操作/)
     console.log('PASS work verification and human takeover share the real task API')
 
-    const before = posts.length
+    const before = creates.length
     await context.setOffline(true)
     await page.waitForFunction(() => document.querySelector('[data-testid=task-create]').disabled)
     assert.match(await workspace.innerText(), /连接不可用/)
     await context.setOffline(false); await ready()
-    assert.equal(posts.length, before)
+    assert.equal(creates.length, before)
     console.log('PASS offline recovery only reads and never executes or replays')
 
     // An accepted create whose receipt is lost must survive reload as unresolved.
@@ -83,7 +88,7 @@ const base = process.env.FRONTEND_TEST_URL || 'http://127.0.0.1:5174'
     await workspace.getByRole('heading', { name: '有请求尚未确认' }).waitFor()
     await workspace.getByRole('alert').filter({ hasText: '请求未确认' }).waitFor()
     await page.unroute('**/api/agent/tasks')
-    const afterLost = posts.length
+    const afterLost = creates.length
     await page.reload()
     // Task surface is not persisted: explicitly reopen without resubmission.
     await page.getByRole('button', { name: '打开菜单', exact: true }).click()
@@ -92,7 +97,7 @@ const base = process.env.FRONTEND_TEST_URL || 'http://127.0.0.1:5174'
     const acknowledge = workspace.getByRole('button', { name: '我已核对结果，解除本机等待' })
     await acknowledge.waitFor()
     await page.waitForFunction(() => [...document.querySelectorAll('button')].some(el => el.textContent.includes('我已核对结果') && !el.disabled))
-    assert.equal(posts.length, afterLost)
+    assert.equal(creates.length, afterLost)
     await acknowledge.click(); await ready()
     console.log('PASS lost accepted receipt stays blocked across reload, no duplicate POST')
 

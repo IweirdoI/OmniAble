@@ -1,0 +1,13 @@
+.remote-practice { gap: 14px; overflow-wrap: anywhere; }
+.remote-practice :is(section, form) { display: grid; gap: 10px; min-width: 0; }
+.remote-practice label { display: grid; gap: 6px; }
+.remote-practice :is(input, textarea, select) {
+  width: 100%; min-width: 0; min-height: 44px; padding: 8px;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg); color: var(--text); font: inherit;
+}
+.remote-practice textarea { min-height: 6rem; resize: vertical; }
+.remote-practice button { min-height: 44px; justify-self: start; }
+.remote-practice dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.remote-practice dd { margin: 0; }
+.remote-practice .remote-practice-error { color: var(--danger); }

@@ -59,11 +59,11 @@ scheduler_store = SchedulerTaskStore(project_root=str(Path(__file__).resolve().p
 
 # 受限插件宿主（TASK-024 / Issue #32）：安装/启用/停用/升级/回滚与受限执行
 def _load_plugin_trust():
-    from src.plugin_package import TrustStore
+    from src.plugin_package import PluginPackageError, TrustStore
     root = Path(__file__).resolve().parents[1] / 'plugins' / 'trust'
     try:
-        return TrustStore.from_files(root / 'test-root.json', root / 'revocations.json')
-    except Exception:
+        return TrustStore.load(root / 'test-root.json', root / 'revocations.json')
+    except PluginPackageError:
         return None
 
 plugin_host = PluginHost(project_root=str(Path(__file__).resolve().parents[1]),
@@ -80,6 +80,7 @@ class TaskCreateRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=500)
     mode: str = Field(pattern="^(assist|step|delegate)$")
     payload: dict[str, Any] = Field(default_factory=dict)
+    scope: list[str] = Field(default_factory=list)
 
 
 class TaskDraftUpdate(BaseModel):
@@ -642,6 +643,24 @@ def delete_agent_session(user_id: str, session_id: str) -> dict[str, Any]:
 # 结果可见；暂停、接管、补充信息；外发单独确认；unknown 不得自动重发。
 # ---------------------------------------------------------------------------
 
+@app.get("/agent/tasks/templates")
+def list_task_templates() -> dict[str, Any]:
+    """任务模板（计划步骤与是否外发）——前端创建 delegate 时预填授权范围。"""
+    from src.agent.task_runner import TEMPLATES
+
+    return {"templates": {
+        kind: {
+            "goal_hint": tpl["goal_hint"],
+            "steps": [
+                {"step_id": s["step_id"], "name": s["name"],
+                 "external": bool(s.get("external"))}
+                for s in tpl["steps"]
+            ],
+        }
+        for kind, tpl in TEMPLATES.items()
+    }}
+
+
 @app.post("/agent/tasks")
 def create_agent_task(req: TaskCreateRequest) -> dict[str, Any]:
     """创建任务：按样例模板生成计划（两类流走同一状态机与接管机制）。"""
@@ -652,7 +671,7 @@ def create_agent_task(req: TaskCreateRequest) -> dict[str, Any]:
     try:
         task = task_store.create_task(
             req.user_id, kind=req.kind, goal=req.goal, mode=req.mode,
-            steps=plan, draft={"payload": req.payload})
+            steps=plan, draft={"payload": req.payload}, scope=req.scope)
     except TaskStoreError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"user_id": req.user_id, "task": task}
@@ -728,6 +747,19 @@ def takeover_agent_task(user_id: str, task_id: str) -> dict[str, Any]:
     return {"user_id": user_id, "task": task}
 
 
+@app.post("/agent/tasks/{user_id}/{task_id}/run-all")
+def run_agent_task_all(user_id: str, task_id: str) -> dict[str, Any]:
+    """授权代办：按顺序执行全部待执行的非外发步骤；外发/未知/失败即停。"""
+    try:
+        return {"user_id": user_id, "task": task_runner.run_all(user_id, task_id)}
+    except TaskStepError as exc:
+        status = 404 if exc.code.endswith("not_found") else 409
+        raise HTTPException(status_code=status, detail={
+            "code": exc.code, "message": exc.message}) from exc
+    except TaskStoreError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @app.post("/agent/tasks/{user_id}/{task_id}/steps/{step_id}/run")
 def run_agent_task_step(user_id: str, task_id: str, step_id: str) -> dict[str, Any]:
     """显式执行一个步骤（assist 模式返回提示不执行；外发先确认；
@@ -769,9 +801,17 @@ def review_agent_task_step(user_id: str, task_id: str, step_id: str) -> dict[str
 
 @app.post("/agent/tasks/{user_id}/recover")
 def recover_agent_tasks(user_id: str) -> dict[str, Any]:
-    """重启恢复：遗留 running 任务 → suspended、未决步骤 → unknown。"""
+    """重启恢复：遗留 running 任务 → suspended、未决步骤 → unknown。
+
+    跳过当前进程仍活跃执行的 (user, task)——同进程执行不是"遗留"。
+    """
+    from src.agent.task_runner import active_task_keys
+
     return {"user_id": user_id,
-            "recovered": task_store.passivate_running(user_id)}
+            "recovered": task_store.passivate_running(
+                user_id,
+                # 活检查而非快照：快照读取后新开始的执行不得被误标 unknown
+                is_active=lambda u, t: (u, t) in active_task_keys())}
 
 
 # CORS：绝不将 allow_origins 设为 "*" 同时 allow_credentials=True（无效且不安全的组合）。
@@ -1374,3 +1414,23 @@ def purge_staging(req: StagingPurgeRequest) -> dict[str, Any]:
         raw_retention_days=req.raw_retention_days,
         audit_retention_days=req.audit_retention_days,
     )
+
+
+# ---------------------------------------------------------------------------
+# TASK-026：U 盘便携包模式——由 FastAPI 同时托管前端 dist（无需 Node）。
+# 启动器设置 OS_AGENT_SERVE_FRONTEND=1 时启用；开发/测试默认关闭。
+# 前端请求前缀 /api 与 vite 代理一致在此剥离（/api/agent/... → /agent/...）。
+# ---------------------------------------------------------------------------
+_frontend_dist = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+if os.getenv("OS_AGENT_SERVE_FRONTEND", "0") == "1" and _frontend_dist.is_dir():
+    from fastapi.staticfiles import StaticFiles
+    from starlette.requests import Request
+
+    @app.middleware("http")
+    async def _strip_api_prefix(request: Request, call_next):
+        if request.scope["path"].startswith("/api/"):
+            request.scope["path"] = request.scope["path"][4:]
+        return await call_next(request)
+
+    app.mount("/", StaticFiles(directory=str(_frontend_dist), html=True),
+              name="frontend")

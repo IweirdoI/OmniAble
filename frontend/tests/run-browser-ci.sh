@@ -68,9 +68,12 @@ node frontend/tests/chat-flow-browser.cjs
 node frontend/tests/workbench-browser.cjs
 node frontend/tests/session-browser.cjs
 node frontend/tests/commands-browser.cjs
+node frontend/tests/agent-tasks-browser.cjs
 node frontend/tests/memory-library-browser.cjs
 node frontend/tests/ingestion-browser.cjs "$FIXTURE_DIR"
 node frontend/tests/project-library-browser.cjs "$ARTIFACTS"
 node frontend/tests/tasks-browser.cjs
+node frontend/tests/remote-practice-browser.cjs
+node frontend/tests/native-order-batch-browser.cjs
 
 echo "Browser regression suite passed."

@@ -83,7 +83,7 @@ export default {
     <section class="subtitle-correction" data-testid="subtitle-correction" aria-labelledby="subtitle-correction-heading">
       <header>
         <div>
-          <h3 id="subtitle-correction-heading">字幕纠错与业务确认</h3>
+          <h3 id="subtitle-correction-heading" tabindex="-1">字幕纠错与业务确认</h3>
           <p>模拟语音转写 · 未请求麦克风权限 · 文字回退可用</p>
         </div>
         <span class="subtitle-badge">{{ textMode ? '文字输入' : '模拟转写' }}</span>

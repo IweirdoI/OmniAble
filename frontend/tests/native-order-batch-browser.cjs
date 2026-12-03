@@ -1,0 +1,45 @@
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { chromium } = require('playwright')
+const { artifactDir, captureFailure, launchOptions } = require('./browser-artifacts.cjs')
+
+;(async () => {
+  const browser = await chromium.launch(launchOptions())
+  let page
+  try {
+    page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    const writes = []
+    page.on('request', req => { if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method())) writes.push(req.url()) })
+    await page.goto(process.env.FRONTEND_TEST_URL || 'http://127.0.0.1:5174')
+    await page.getByRole('button', { name: 'Windows 原生批量录入' }).press('Enter')
+    await page.waitForFunction(() => document.activeElement.id === 'native-batch-heading')
+    const root = page.getByTestId('native-batch-practice')
+    const prepare = root.getByRole('button', { name: '检查并预览批次' })
+    await root.getByLabel('录制模板（JSON）').setInputFiles(path.join(__dirname, 'native-order-template.json'))
+    const csv = content => root.getByLabel('虚构订单（CSV）').setInputFiles({ name: 'synthetic.csv', mimeType: 'text/csv', buffer: Buffer.from(content) })
+    await csv('productName,quantity\nFictional box,0')
+    await prepare.press('Enter')
+    await root.getByRole('alert').getByText(/正整数/).waitFor()
+    await csv('productName,quantity\nFictional box,3\n虚构茶杯,2')
+    await prepare.press('Enter')
+    await root.getByRole('status').getByText(/已检查 2 行/).waitFor()
+    assert.equal(await root.getByText(/r02 · 虚构茶杯 × 2/).count(), 1)
+    const download = page.waitForEvent('download')
+    await root.getByRole('button', { name: '下载本机批次' }).press('Enter')
+    const file = path.join(artifactDir(), 'native-order-batch.json')
+    await (await download).saveAs(file)
+    const plan = JSON.parse(fs.readFileSync(file, 'utf8'))
+    assert.equal(plan.schema, 'omniable.native-order-batch/v1')
+    assert.deepEqual(plan.rows[1], { rowId: 'r02', values: { productName: '虚构茶杯', quantity: '2' } })
+    await page.screenshot({ path: path.join(artifactDir(), 'native-order-batch-390.png') })
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+    await page.getByRole('button', { name: '返回项目资料', exact: true }).press('Enter')
+    await page.waitForFunction(() => document.activeElement.id === 'open-native-batch')
+    assert.deepEqual(writes, [])
+    console.log('PASS native batch browser: keyboard, validation, row preview, local export, focus and no writes')
+  } catch (error) {
+    await captureFailure(page, 'native-order-batch-browser', error)
+    throw error
+  } finally { await browser.close() }
+})().catch(error => { console.error(error); process.exitCode = 1 })

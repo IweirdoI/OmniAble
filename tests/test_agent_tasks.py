@@ -420,3 +420,280 @@ def test_api_recover_after_restart():
     task = recovered.json()["recovered"][0]
     assert task["status"] == "suspended"
     assert task["steps"][0]["status"] == "unknown"
+
+
+def test_api_create_persists_delegation_scope():
+    created = client.post("/agent/tasks", json={
+        "user_id": "alice", "kind": "life_schedule", "goal": "整理日程",
+        "mode": "delegate", "payload": {"text": "周一 09:00 例会"},
+        "scope": ["生成日程草稿", "外发前单独确认"],
+    })
+    assert created.status_code == 200
+    task = created.json()["task"]
+    assert task["scope"] == ["生成日程草稿", "外发前单独确认"]
+    fetched = client.get(f"/agent/tasks/alice/{task['id']}").json()["task"]
+    assert fetched["scope"] == ["生成日程草稿", "外发前单独确认"]
+
+# ---------------------------------------------------------------------------
+# 复审补齐：授权代办连续执行（run-all）
+# ---------------------------------------------------------------------------
+
+def test_run_all_executes_until_external_and_parks(stores):
+    store, _ = stores
+    runner = TaskRunner(store)
+    plan = build_plan("life_schedule", {"text": "周一 09:00 例会"})
+    task = store.create_task("alice", kind="life_schedule", goal="整理日程",
+                             mode="delegate", steps=plan,
+                             scope=["collect", "organize"])
+    final = runner.run_all("alice", task["id"])
+    statuses = {s["step_id"]: s["status"] for s in final["steps"]}
+    assert statuses["collect"] == "done" and statuses["organize"] == "done"
+    assert statuses["push"] == "pending", "外发步骤不得被代办执行"
+    assert final["stopped_reason"] == "external_confirmation_required"
+    assert final["status"] == "waiting_user"
+
+
+def test_run_all_rejects_step_mode_and_terminal(stores):
+    store, _ = stores
+    runner = TaskRunner(store)
+    plan = build_plan("life_schedule", {"text": "周一 09:00 例会"})
+    stepped = store.create_task("alice", kind="life_schedule", goal="g",
+                                mode="step", steps=plan, scope=[])
+    with pytest.raises(TaskStepError) as exc:
+        runner.run_all("alice", stepped["id"])
+    assert exc.value.code == "not_delegate"
+    delegated = store.create_task("alice", kind="life_schedule", goal="g",
+                                  mode="delegate", steps=plan, scope=["organize"])
+    store.set_task_status("alice", delegated["id"], "completed")
+    with pytest.raises(TaskStepError) as exc:
+        runner.run_all("alice", delegated["id"])
+    assert exc.value.code == "task_not_runnable"
+
+
+def test_api_run_all_endpoint_with_scope():
+    created = client.post("/agent/tasks", json={
+        "user_id": "alice", "kind": "work_verify", "goal": "核验字段",
+        "mode": "delegate",
+        "payload": {"text": "订单号: A1024", "expected": {"订单号": "A1024"}},
+        "scope": ["parse", "verify"],
+    }).json()["task"]
+    run = client.post(f"/agent/tasks/alice/{created['id']}/run-all")
+    assert run.status_code == 200
+    task = run.json()["task"]
+    statuses = {s["step_id"]: s["status"] for s in task["steps"]}
+    assert statuses["parse"] == "done" and statuses["verify"] == "done"
+    assert statuses["submit"] == "pending"
+    assert task["stopped_reason"] == "external_confirmation_required"
+
+# ---------------------------------------------------------------------------
+# 三轮复审：授权范围过滤、unknown/失败即停、状态保留、recover 区分活跃
+# ---------------------------------------------------------------------------
+
+def _delegate_task(store, scope, *, kind="life_schedule", user="alice"):
+    plan = build_plan(kind, {"text": "周一 09:00 例会"})
+    return store.create_task(user, kind=kind, goal="g", mode="delegate",
+                             steps=plan, scope=scope)
+
+
+def test_run_all_rejects_empty_scope_without_executing(stores):
+    store, _ = stores
+    runner = TaskRunner(store)
+    task = _delegate_task(store, [])
+    with pytest.raises(TaskStepError) as exc:
+        runner.run_all("alice", task["id"])
+    assert exc.value.code == "scope_required"
+    assert "获取当前时间基准" in exc.value.message, "错误应列出待授权步骤"
+    statuses = {s["step_id"]: s["status"]
+                for s in store.get_task("alice", task["id"])["steps"]}
+    assert all(v == "pending" for v in statuses.values()), "空范围不得执行任何步骤"
+
+
+def test_run_all_stops_at_step_out_of_scope(stores):
+    store, _ = stores
+    runner = TaskRunner(store)
+    # 只授权第一步：第二步必须停住不执行
+    task = _delegate_task(store, ["collect"])
+    final = runner.run_all("alice", task["id"])
+    statuses = {s["step_id"]: s["status"] for s in final["steps"]}
+    assert statuses["collect"] == "done"
+    assert statuses["organize"] == "pending", "范围外步骤不得执行"
+    assert final["stopped_reason"] == "step_out_of_scope"
+    assert final["status"] == "waiting_user"
+
+
+def test_run_all_stops_when_step_fails(stores):
+    store, _ = stores
+    runner = TaskRunner(store)
+    # 第一步用不可用动作（web_fetch 开关未开）→ failed；后续不得执行
+    plan = [
+        {"step_id": "s1", "name": "联网步骤", "action": "web_fetch",
+         "args": {"url": "https://example.invalid"}},
+        {"step_id": "s2", "name": "整理日程草稿", "action": "local:schedule_draft",
+         "args": {"text": "周一"}},
+    ]
+    task = store.create_task("alice", kind="generic", goal="g", mode="delegate",
+                             steps=plan, scope=["s1", "s2"])
+    final = runner.run_all("alice", task["id"])
+    statuses = {s["step_id"]: s["status"] for s in final["steps"]}
+    assert statuses["s1"] == "failed"
+    assert statuses["s2"] == "pending", "前一步失败后不得继续"
+    assert final["stopped_reason"] == "step_failed"
+    assert final["status"] == "waiting_user"
+
+
+def test_run_all_stops_when_previous_step_unknown(stores):
+    store, _ = stores
+    runner = TaskRunner(store)
+    task = _delegate_task(store, ["获取当前时间基准", "整理日程草稿"])
+    # 模拟中断：第一步 unknown、任务停 waiting_user（未 passivate 的任务级 unknown）
+    store.mark_step_running("alice", task["id"], "collect")
+    store.finish_step("alice", task["id"], "collect", status="unknown",
+                      error_code="interrupted")
+    with pytest.raises(TaskStepError) as exc:
+        runner.run_all("alice", task["id"])
+    assert exc.value.code == "review_required"
+    assert "获取当前时间基准" in exc.value.message
+    statuses = {s["step_id"]: s["status"]
+                for s in store.get_task("alice", task["id"])["steps"]}
+    assert statuses["collect"] == "unknown", "unknown 不得被代办跳过或重发"
+    assert statuses["organize"] == "pending", "unknown 后不得继续后续步骤"
+
+
+def test_external_gate_preserves_suspended(stores):
+    store, _ = stores
+    runner = TaskRunner(store)
+    task = _delegate_task(store, ["写入日历"])
+    store.set_task_status("alice", task["id"], "suspended", detail="用户暂停")
+    with pytest.raises(TaskStepError):
+        runner.run_step("alice", task["id"], "push")
+    assert store.get_task("alice", task["id"])["status"] == "suspended",         "外发门控不得把已暂停覆盖为等待用户"
+
+
+def test_recover_skips_same_process_active_run(stores):
+    store, _ = stores
+    from src.agent.task_runner import _enter_active, _leave_active
+
+    task = _delegate_task(store, ["获取当前时间基准"])
+    store.mark_step_running("alice", task["id"], "collect")
+    # 同进程活跃执行中：recover 不得误伤
+    _enter_active("alice", task["id"])
+    try:
+        assert store.passivate_running(
+            "alice", skip_keys={("alice", task["id"])}) == []
+        assert store.get_task("alice", task["id"])["status"] == "running"
+    finally:
+        _leave_active("alice", task["id"])
+    # 进程重启后（活跃集合为空）：遗留 running → suspended/unknown
+    recovered = store.passivate_running("alice", skip_keys=set())
+    assert [t["id"] for t in recovered] == [task["id"]]
+    assert store.get_task("alice", task["id"])["status"] == "suspended"
+
+# ---------------------------------------------------------------------------
+# 四轮复审：严格步骤 ID 授权 + 被拒请求不得移除活跃登记
+# ---------------------------------------------------------------------------
+
+def test_fuzzy_name_scope_does_not_authorize_any_step(stores):
+    store, _ = stores
+    runner = TaskRunner(store)
+    # 「整理」是 organize 名称的一部分；宽泛名称不得放行（复审实测点）
+    task = _delegate_task(store, ["整理"])
+    final = runner.run_all("alice", task["id"])
+    statuses = {s["step_id"]: s["status"] for s in final["steps"]}
+    assert all(v == "pending" for v in statuses.values()), "宽泛名称不得授权任何步骤"
+    assert final["stopped_reason"] == "step_out_of_scope"
+
+
+def test_explicit_step_id_scope_authorizes_exactly_that_step(stores):
+    store, _ = stores
+    runner = TaskRunner(store)
+    task = _delegate_task(store, ["collect"])
+    final = runner.run_all("alice", task["id"])
+    statuses = {s["step_id"]: s["status"] for s in final["steps"]}
+    assert statuses["collect"] == "done"
+    assert statuses["organize"] == "pending", "未列出的步骤 ID 不得执行"
+    assert final["stopped_reason"] == "step_out_of_scope"
+
+
+def test_rejected_duplicate_request_keeps_active_registry(stores):
+    """被门控拒绝的重复请求不得移除首个执行者的活跃登记（复审实测）。"""
+    store, _ = stores
+    from src.agent.task_runner import (_enter_active, _leave_active,
+                                       active_task_keys)
+    task = _delegate_task(store, ["collect"])
+    # 模拟首个请求正在执行：已登记活跃且步骤处于 running
+    _enter_active("alice", task["id"])
+    try:
+        store.mark_step_running("alice", task["id"], "collect")
+        # 重复请求命中非 pending 门控被拒（不得进入执行、不得登记/清除）
+        with pytest.raises(TaskStepError) as exc:
+            TaskRunner(store).run_step("alice", task["id"], "collect")
+        assert exc.value.code == "step_not_runnable"
+        assert ("alice", task["id"]) in active_task_keys(),             "被拒请求不得清掉活跃登记"
+        # 恢复流程（skip_keys=活跃）不得把仍在执行的任务标 unknown
+        assert store.passivate_running(
+            "alice", skip_keys=active_task_keys()) == []
+        assert store.get_task("alice", task["id"])["status"] == "running"
+    finally:
+        _leave_active("alice", task["id"])
+
+
+def test_claim_boundary_recover_keeps_active_step_running(stores):
+    """步骤认领已提交的瞬间触发 recover，不得把仍在执行的步骤标 unknown。
+
+    复审实测边界：认领与活跃登记若分两步，中间窗口内 recover 会把任务
+    置 suspended/unknown，原请求随后因 claim_lost 回 409。修复后活跃登记
+    先于认领提交，该窗口内 recover 必须跳过（skip_keys 命中）。
+    """
+    store, _ = stores
+    from src.agent.task_runner import active_task_keys
+
+    task = _delegate_task(store, ["collect"])
+    original = store.mark_step_running
+    recovered_at_boundary = []
+
+    def claim_then_recover(*args, **kwargs):
+        result = original(*args, **kwargs)
+        # 认领事务已提交、执行尚未开始：此刻首个请求触发恢复扫描
+        recovered_at_boundary.append(
+            store.passivate_running("alice", skip_keys=active_task_keys()))
+        return result
+
+    store.mark_step_running = claim_then_recover
+    step = TaskRunner(store).run_step("alice", task["id"], "collect")
+    assert step["status"] == "done"
+    assert recovered_at_boundary == [[]], "认领边界上的 recover 不得误伤活跃步骤"
+    final = store.get_task("alice", task["id"])
+    assert final["status"] == "ready"
+    assert store.get_step("alice", task["id"], "collect")["status"] == "done"
+
+
+def test_stale_active_snapshot_recover_still_skips_new_run(stores):
+    """恢复先拍活跃快照、执行随后开始：旧快照不得把新步骤标 unknown。
+
+    复审竞态序列：recover 读取 active_task_keys()（空）→ 另一个请求开始
+    执行并提交认领 → recover 用旧快照扫描，把 running 步骤标 unknown，
+    原请求回 409。修复后 recover 传 is_active 活检查，逐行重新判断。
+    """
+    store, _ = stores
+    from src.agent.task_runner import active_task_keys
+
+    task = _delegate_task(store, ["collect"])
+    stale_snapshot = active_task_keys()  # recover 在执行开始前读取
+    recovered_in_window = []
+
+    original = store.mark_step_running
+
+    def claim_then_recover(*args, **kwargs):
+        result = original(*args, **kwargs)
+        # 认领已提交；恢复此时才真正扫描（使用过期的空快照）
+        recovered_in_window.append(store.passivate_running(
+            "alice", skip_keys=stale_snapshot,
+            is_active=lambda u, t: (u, t) in active_task_keys()))
+        return result
+
+    store.mark_step_running = claim_then_recover
+    step = TaskRunner(store).run_step("alice", task["id"], "collect")
+    assert step["status"] == "done"
+    assert recovered_in_window == [[]], "旧快照不得覆盖活检查结果"
+    assert store.get_task("alice", task["id"])["status"] == "ready"
+    assert store.get_step("alice", task["id"], "collect")["status"] == "done"

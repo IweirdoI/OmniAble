@@ -325,7 +325,7 @@ export function createBatchReplay({
         // 动作一旦执行即产生外部副作用：记入已提交账本。
         row.committedSubmissions += 1
         row.submittedAt = now()
-        record(step.stepId, executed.external && executed.resultUnknown ? 'result_unknown' : 'submitted')
+        record(step.stepId, executed.external && executed.resultUnknown ? 'result_unknown' : 'submitted', executed.receiptId || '')
         if (executed.external && executed.resultUnknown) {
           row.state = ROW_STATE.NEEDS_REVIEW
           row.reason = { code: 'external_result_unknown', message: '外部系统已受理但回执未到；结果未知，等待人工核对。' }

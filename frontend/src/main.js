@@ -13,6 +13,7 @@ import './workbench.css'
 import './plugins.css'
 import { createMemorySync, memoryPanels } from './memory-sync.js'
 import { createSessionRail } from './session-rail.js'
+import { createTaskBoard, STEP_LABELS, TASK_STATUS_LABELS, MODE_LABELS } from './agent-tasks.js'
 import { createMemoryBrowser, MEMORY_TYPES, MEMORY_SOURCES } from './memory-browse.js'
 import { createCommandCatalog, createAnnouncer } from './command-catalog.js'
 import { createScanController } from './scan-navigation.js'
@@ -197,6 +198,11 @@ createApp({
       if (nextDock === 'workspace') {
         await nextTick()
         document.getElementById('workspace-panel-title')?.focus({ preventScroll: true })
+      } else if (nextDock === 'tasks') {
+        taskNotice.value = ''
+        await nextTick()
+        document.querySelector('[data-panel-title="tasks"]')?.focus({ preventScroll: true })
+        await loadTasks()
       } else if (nextDock === 'plugins') {
         await nextTick()
         document.querySelector('[data-panel-title="plugins"]')?.focus({ preventScroll: true })
@@ -228,8 +234,11 @@ createApp({
       saveInstalledPluginIds(installedPluginIds.value)
       tell(installed ? `已移除插件：${plugin.name}` : `已安装插件：${plugin.name}`)
     }
-    const selectDock = (nextDock) => { dock.value = nextDock }
-    const dockTabs = ['workspace', 'memory', 'plugins']
+    const selectDock = (nextDock) => {
+      dock.value = nextDock
+      if (nextDock === 'tasks') loadTasks()
+    }
+    const dockTabs = ['workspace', 'memory', 'tasks', 'plugins']
     const onDockKeydown = (event, index) => {
       let next = index
       if (event.key === 'ArrowRight') next = (index + 1) % dockTabs.length
@@ -451,6 +460,222 @@ createApp({
     const loadSessions = () => sessionRail.load(user.value.trim())
     const loadMoreSessions = () => sessionRail.load(user.value.trim(), { offset: sessions.items.length })
 
+    // TASK-042 二轮：通用任务入口。列表/创建/详情/步骤/授权/暂停接管全走
+    // agent-tasks.js（操作号守卫）；409 门控拒绝如实展示，不伪造成功。
+    const tasks = reactive({ status: 'idle', items: [], total: 0, error: null, updatedAt: null, detail: null })
+    const taskBoard = createTaskBoard(tasks, (path, options) => requestApi(path, options), now)
+    const openTaskId = ref(null)
+    const taskBusy = ref(false)
+    const taskCreating = ref(false)
+    const taskForm = reactive({ kind: 'life_schedule', goal: '', mode: 'step', text: '', expected: '', scope: '' })
+    const taskNotice = ref('')
+    const taskDraftNote = ref('')
+    let recoveredTaskUser = null
+    const stepLabels = STEP_LABELS
+    const modeLabels = MODE_LABELS
+    const modeOptions = [['assist', '提示协助'], ['step', '分步协作'], ['delegate', '授权代办']]
+    const taskStatusLabel = (status) => TASK_STATUS_LABELS[status] || status
+    const activeTask = computed(() => tasks.detail?.task || null)
+    const hasRunnableSteps = computed(() =>
+      (tasks.detail?.task?.steps || []).some((s) => s.status === 'pending' && !s.external))
+    const taskDraftView = computed(() => {
+      const draft = { ...(tasks.detail?.task?.draft || {}) }
+      delete draft.note
+      return Object.keys(draft).length ? JSON.stringify(draft, null, 2) : '（暂无产出）'
+    })
+    const loadTasks = async () => {
+      const current = user.value.trim()
+      const requestSession = sessionKey.value
+      if (!current || !live.value) return false
+      if (recoveredTaskUser !== current) {
+        try {
+          await taskBoard.recover(current)
+          if (requestSession !== sessionKey.value || !live.value) return false
+          recoveredTaskUser = current
+        } catch (error) {
+          if (requestSession !== sessionKey.value || !live.value) return false
+          // Recovery failure must not hide the list; the next explicit load
+          // retries recovery so unfinished steps remain reviewable.
+          taskNotice.value = `重启恢复检查失败：${error.message}`
+        }
+      }
+      return taskBoard.load(current)
+    }
+    const loadMoreTasks = () => taskBoard.load(user.value.trim(), { offset: tasks.items.length })
+
+    const openTaskPanel = (opener) => openDock('tasks', opener)
+
+    const parseExpected = () => {
+      const fields = {}
+      for (const line of taskForm.expected.split(/\r?\n/)) {
+        if (!line.includes(':')) continue
+        const key = line.slice(0, line.indexOf(':')).trim()
+        fields[key] = line.slice(line.indexOf(':') + 1).trim()
+      }
+      return fields
+    }
+
+    // 授权范围预填：按服务端模板填入计划**步骤 ID**（用户可增删；外发步骤仍
+    // 需单独确认）。避免手写范围与步骤名不匹配导致代办被拒。
+    const taskTemplates = ref(null)
+    let scopeAutoFilled = ''
+    const loadTaskTemplates = async () => {
+      if (taskTemplates.value || !live.value) return taskTemplates.value
+      try {
+        const data = await requestApi('/agent/tasks/templates', {}, 30000)
+        taskTemplates.value = data.templates || {}
+      } catch {
+        taskTemplates.value = {}
+      }
+      return taskTemplates.value
+    }
+    const prefillScope = async () => {
+      if (taskForm.mode !== 'delegate') return
+      if (taskForm.scope.trim() && taskForm.scope !== scopeAutoFilled) return
+      const templates = await loadTaskTemplates()
+      const tpl = templates?.[taskForm.kind]
+      if (!tpl) return
+      const ids = tpl.steps.filter((s) => !s.external).map((s) => s.step_id)
+      scopeAutoFilled = ids.join(String.fromCharCode(10))
+      taskForm.scope = scopeAutoFilled
+    }
+    watch(() => [taskForm.mode, taskForm.kind], () => { prefillScope() })
+
+    const parseScope = () => [...new Set(taskForm.scope
+      .split(/\r?\n/)
+      .map(item => item.trim())
+      .filter(Boolean))]
+
+    const createTask = async () => {
+      if (taskCreating.value || taskBusy.value) return
+      if (!live.value) return tell('请先连接本地 API')
+      if (!taskForm.goal.trim()) return tell('请先填写任务目标')
+      const requestSession = sessionKey.value
+      const scope = parseScope()
+      if (taskForm.mode === 'delegate' && !scope.length) {
+        taskNotice.value = '授权代办必须按步骤 ID 填写授权范围；每行一个（例如 collect）。'
+        return tell('授权代办需要授权范围')
+      }
+      const payload = {}
+      if (taskForm.text.trim()) payload.text = taskForm.text.trim()
+      if (taskForm.kind === 'work_verify') payload.expected = parseExpected()
+      taskCreating.value = true
+      taskNotice.value = ''
+      try {
+        const task = await taskBoard.create(user.value.trim(), {
+          kind: taskForm.kind, goal: taskForm.goal.trim(),
+          mode: taskForm.mode, payload, scope,
+        })
+        // 创建期间切换了用户/新对话：旧创建响应作废（不得触发新用户 404）
+        if (requestSession !== sessionKey.value) return
+        openTaskId.value = task.id
+        await taskBoard.open(user.value.trim(), task.id)
+        if (requestSession !== sessionKey.value) return
+        await loadTasks()
+        tell('任务已创建，可分步执行')
+      } catch (error) {
+        if (requestSession === sessionKey.value) {
+          taskNotice.value = `任务创建失败：${error.message}`
+          tell('任务创建失败')
+        }
+      } finally {
+        if (requestSession === sessionKey.value) taskCreating.value = false
+      }
+    }
+
+    const openTask = async (task) => {
+      if (taskBusy.value) return
+      openTaskId.value = task.id
+      taskNotice.value = ''
+      try {
+        await taskBoard.open(user.value.trim(), task.id)
+      } catch (error) {
+        tell(`任务读取失败：${error.message}`)
+      }
+    }
+
+    const backToTaskList = () => {
+      openTaskId.value = null
+      tasks.detail = null
+      loadTasks()
+    }
+
+    watch(() => tasks.detail?.task?.id, () => {
+      taskDraftNote.value = tasks.detail?.task?.draft?.note || ''
+    })
+
+    // 步骤/状态操作统一封装：成功刷新详情与列表；409 拒绝把门控文案原样
+    // 展示并重取详情（服务端可能已把任务置为 waiting_user）。
+    const taskAction = async (fn, stepId) => {
+      const task = taskBoard.currentDetail()
+      if (!task || taskBusy.value) return
+      taskBusy.value = true
+      taskNotice.value = ''
+      try {
+        await fn(user.value.trim(), task.id, stepId)
+        // Step endpoints may only return the changed step; reload the task so
+        // status, counts, draft and receipt are not stale after a submission.
+        await taskBoard.open(user.value.trim(), task.id)
+        await loadTasks()
+      } catch (error) {
+        taskNotice.value = error.message
+        tell(`未执行：${error.message}`)
+        try { await taskBoard.open(user.value.trim(), task.id) } catch {}
+        await loadTasks()
+      } finally {
+        taskBusy.value = false
+      }
+    }
+    const runTaskStep = (stepId) => taskAction(taskBoard.runStep, stepId)
+    const confirmTaskStep = (stepId) => taskAction(taskBoard.confirmStep, stepId)
+    const reviewTaskStep = (stepId) => taskAction(taskBoard.reviewStep, stepId)
+    const suspendTask = () => taskAction(taskBoard.suspend)
+    const resumeTask = () => taskAction(taskBoard.resume)
+    const takeoverTask = () => taskAction(taskBoard.takeover)
+
+    // 授权代办：连续执行全部非外发待执行步骤（外发/未知/失败即停）
+    const runAllTask = async () => {
+      const task = taskBoard.currentDetail()
+      if (!task || taskBusy.value) return
+      const requestSession = sessionKey.value
+      const requestUser = user.value.trim()
+      taskBusy.value = true
+      taskNotice.value = ''
+      try {
+        await taskBoard.runAll(requestUser, task.id)
+        if (requestSession === sessionKey.value) {
+          await taskBoard.open(requestUser, task.id).catch(() => {})
+          await loadTasks()
+        }
+      } catch (error) {
+        if (requestSession !== sessionKey.value) return
+        taskNotice.value = error.message
+        tell(`未执行：${error.message}`)
+        try { await taskBoard.open(requestUser, task.id) } catch {}
+        await loadTasks()
+      } finally {
+        if (requestSession === sessionKey.value) taskBusy.value = false
+      }
+    }
+
+    const saveTaskDraft = async () => {
+      const task = taskBoard.currentDetail()
+      if (!task || taskBusy.value) return
+      taskBusy.value = true
+      taskNotice.value = ''
+      try {
+        await taskBoard.updateDraft(user.value.trim(), task.id,
+          { ...task.draft, note: taskDraftNote.value })
+        await taskBoard.open(user.value.trim(), task.id)
+        await loadTasks()
+        tell('补充信息已保存')
+      } catch (error) {
+        taskNotice.value = error.message
+      } finally {
+        taskBusy.value = false
+      }
+    }
+
     // TASK-014：已保存记忆浏览（只读分页/筛选），独立于本轮召回。
     const memoryBrowse = reactive({ status: 'idle', items: [], total: 0, offset: 0,
                                     error: null, updatedAt: null, detail: null })
@@ -605,6 +830,7 @@ createApp({
             live.value = true
             await loadDashboard({ quiet: true })
             loadSessions()
+            if (surface.value === 'chat' && sidebarOpen.value && dock.value === 'tasks') loadTasks()
             if (!quiet) tell('已连接本地 API')
             lastError = null
             break
@@ -836,6 +1062,19 @@ createApp({
       // 立即清空会话侧栏并作废在途列表响应：切换用户后旧用户的会话
       // 不能残留显示（列表刷新排在 loadDashboard 之后，存在秒级窗口）
       sessionRail.reset()
+      taskBoard.reset()
+      openTaskId.value = null
+      recoveredTaskUser = null
+      taskForm.goal = ''
+      taskForm.text = ''
+      taskForm.expected = ''
+      taskForm.scope = ''
+      taskForm.kind = 'life_schedule'
+      taskForm.mode = 'step'
+      taskNotice.value = ''
+      taskDraftNote.value = ''
+      taskBusy.value = false
+      taskCreating.value = false
       memoryBrowser.reset()
       messages.value = [greeting()]
       memories.value = []
@@ -869,6 +1108,7 @@ createApp({
         clearLiveSession()
         const refreshed = await loadDashboard({ quiet: true })
         loadSessions()
+        if (surface.value === 'chat' && sidebarOpen.value && dock.value === 'tasks') loadTasks()
         tell(refreshed ? `已切换到 ${next}，记忆数据已同步` : `已切换到 ${next}，部分记忆数据未能同步`)
       } else {
         tell(`已切换到 ${next}（演示模式）`)
@@ -1039,6 +1279,8 @@ createApp({
       { id: 'panel.memory', name: '打开记忆面板', aliases: ['记忆面板'], help: '总览、偏好、召回与遗忘', run: () => openDock('memory') },
       { id: 'panel.plugins', name: '打开插件', aliases: ['插件'], help: '查看已启用插件', run: () => openDock('plugins') },
       { id: 'chat.focus', name: '回到对话输入框', aliases: ['输入框', '回到对话'], help: '切回对话界面并聚焦输入框', run: () => openChat() },
+      { id: 'task.panel', name: '打开任务面板', aliases: ['任务', '我的任务'], help: '查看任务列表与执行进度', run: () => openTaskPanel() },
+      { id: 'task.new', name: '新建任务', aliases: ['创建任务', '委托任务'], help: '在任务面板聚焦目标输入框', enabled: () => live.value, run: async () => { await openTaskPanel(); await nextTick(); document.getElementById('task-goal')?.focus({ preventScroll: true }) } },
     ])
 
     const paletteItems = computed(() => commandCatalog.match(paletteQuery.value))
@@ -1181,6 +1423,11 @@ createApp({
       paletteOpen, paletteItems, paletteActive, paletteInput, paletteQuery,
       openPalette, closePalette, executeCommand, onPaletteInput, onPaletteKeydown,
       scanMode, toggleScan,
+      tasks, openTaskId, activeTask, taskBusy, taskCreating, taskForm, taskNotice,
+      taskDraftNote, taskDraftView, stepLabels, modeLabels, modeOptions,
+      loadTasks, loadMoreTasks, openTaskPanel, createTask, openTask, backToTaskList,
+      runTaskStep, confirmTaskStep, reviewTaskStep, suspendTask, resumeTask, runAllTask, hasRunnableSteps,
+      takeoverTask, saveTaskDraft, taskStatusLabel,
     }
   },
   template: `
@@ -1218,6 +1465,7 @@ createApp({
             <button type="button" @click="showPanel('overview', $event.currentTarget)"><span class="menu-icon" aria-hidden="true">◇</span><span><b>记忆总览</b><small>同步、统计与偏好</small></span></button>
             <button type="button" @click="showPanel('ingestion', $event.currentTarget)"><span class="menu-icon" aria-hidden="true">↥</span><span><b>接入</b><small>上传文件或录入记忆</small></span></button>
             <button type="button" @click="showPanel('forget', $event.currentTarget)"><span class="menu-icon" aria-hidden="true">⌫</span><span><b>遗忘</b><small>确认范围后删除记忆</small></span></button>
+            <button type="button" @click="openTaskPanel($event.currentTarget)"><span class="menu-icon" aria-hidden="true">✓</span><span><b>任务</b><small>计划、授权与结果</small></span></button>
             <button class="menu-return" type="button" @click="returnToChat">← 返回聊天</button>
           </div>
         </div>
@@ -1253,6 +1501,7 @@ createApp({
             <span class="rail-label">工作台</span>
             <button type="button" :class="{ active: sidebarOpen && dock === 'workspace' }" :aria-pressed="sidebarOpen && dock === 'workspace'" @click="openDock('workspace', $event.currentTarget)"><span class="rail-icon" aria-hidden="true">▤</span><span><b>工作区</b><small>文件、变更与网页</small></span></button>
             <button type="button" :class="{ active: sidebarOpen && dock === 'memory' }" :aria-pressed="sidebarOpen && dock === 'memory'" @click="openDock('memory', $event.currentTarget)"><span class="rail-icon" aria-hidden="true">◇</span><span><b>记忆</b><small>总览、偏好与遗忘</small></span></button>
+            <button type="button" data-testid="task-panel-open" :class="{ active: sidebarOpen && dock === 'tasks' }" :aria-pressed="sidebarOpen && dock === 'tasks'" @click="openTaskPanel($event.currentTarget)"><span class="rail-icon" aria-hidden="true">✓</span><span><b>任务</b><small>计划、授权与结果</small></span></button>
           </div>
           <div class="rail-section rail-extension">
             <span class="rail-label">扩展</span>
@@ -1386,7 +1635,8 @@ createApp({
           <nav class="dock-tabs" role="tablist" aria-label="辅助面板">
             <button type="button" role="tab" id="dock-tab-workspace" aria-controls="dock-panel-workspace" :aria-selected="dock === 'workspace'" :tabindex="dock === 'workspace' ? 0 : -1" :class="{ active: dock === 'workspace' }" @keydown="onDockKeydown($event, 0)" @click="selectDock('workspace')">工作区</button>
             <button type="button" role="tab" id="dock-tab-memory" aria-controls="dock-panel-memory" :aria-selected="dock === 'memory'" :tabindex="dock === 'memory' ? 0 : -1" :class="{ active: dock === 'memory' }" @keydown="onDockKeydown($event, 1)" @click="selectDock('memory')">记忆</button>
-            <button type="button" role="tab" id="dock-tab-plugins" aria-controls="dock-panel-plugins" :aria-selected="dock === 'plugins'" :tabindex="dock === 'plugins' ? 0 : -1" :class="{ active: dock === 'plugins' }" @keydown="onDockKeydown($event, 2)" @click="selectDock('plugins')">插件 <span class="dock-count">{{ installedPluginCount }}</span></button>
+            <button type="button" role="tab" id="dock-tab-tasks" aria-controls="dock-panel-tasks" :aria-selected="dock === 'tasks'" :tabindex="dock === 'tasks' ? 0 : -1" :class="{ active: dock === 'tasks' }" @keydown="onDockKeydown($event, 2)" @click="selectDock('tasks')">任务</button>
+            <button type="button" role="tab" id="dock-tab-plugins" aria-controls="dock-panel-plugins" :aria-selected="dock === 'plugins'" :tabindex="dock === 'plugins' ? 0 : -1" :class="{ active: dock === 'plugins' }" @keydown="onDockKeydown($event, 3)" @click="selectDock('plugins')">插件 <span class="dock-count">{{ installedPluginCount }}</span></button>
           </nav>
           <div class="context-body">
             <div id="dock-panel-workspace" class="dock-panel" role="tabpanel" aria-labelledby="dock-tab-workspace" v-show="dock === 'workspace'">
@@ -1471,6 +1721,95 @@ createApp({
                   <div class="safety-note"><b>隐私提示</b><span>敏感信息由后端安全模块解析和清理；前端不会伪造成功结果，也不会保留遗忘前的旧偏好快照。</span></div>
                 </section>
               </div>
+            </div>
+            <div id="dock-panel-tasks" class="dock-panel task-shell" role="tabpanel" aria-labelledby="dock-tab-tasks" v-show="dock === 'tasks'">
+              <section v-if="!openTaskId" class="task-board" aria-labelledby="task-board-title">
+                <header class="panel-section-head">
+                  <div><span class="section-kicker">通用任务</span><h2 id="task-board-title" class="panel-title" data-panel-title="tasks" tabindex="-1">任务</h2></div>
+                  <span class="section-meta">{{ tasks.total }} 个{{ live ? '' : ' · 连接后可用' }}</span>
+                </header>
+                <p class="panel-caption">无需选岗位：直接交代想做的事，选择提示协助、分步协作或授权代办。外发/正式提交会单独停下确认。</p>
+                <div class="task-create" data-testid="task-create-form">
+                  <div class="task-create-row">
+                    <label for="task-kind">类型</label>
+                    <select id="task-kind" v-model="taskForm.kind" :disabled="taskCreating">
+                      <option value="life_schedule">生活通知 · 日程草稿</option>
+                      <option value="work_verify">工作资料 · 字段核验</option>
+                    </select>
+                    <label for="task-mode">协助程度</label>
+                    <select id="task-mode" v-model="taskForm.mode" :disabled="taskCreating">
+                      <option v-for="[value, label] in modeOptions" :key="value" :value="value">{{ label }}</option>
+                    </select>
+                  </div>
+                  <label class="field-label" for="task-goal">任务目标</label>
+                  <input id="task-goal" data-testid="task-panel-goal" v-model="taskForm.goal" :disabled="taskCreating" placeholder="例如：整理这两天的日程" />
+                  <label class="field-label" for="task-text">资料或通知原文（可选）</label>
+                  <textarea id="task-text" data-testid="task-panel-text" v-model="taskForm.text" :disabled="taskCreating" placeholder="粘贴通知原文或资料字段，每行一条"></textarea>
+                  <label class="field-label" v-if="taskForm.mode === 'delegate'" for="task-scope">授权范围（每行一个步骤 ID，授权代办必填；按 ID 严格匹配）</label>
+                  <textarea id="task-scope" v-if="taskForm.mode === 'delegate'" data-testid="task-panel-scope" v-model="taskForm.scope" :disabled="taskCreating" placeholder="逐行填写允许代办的步骤 ID（选中授权代办后自动填入计划步骤 ID，可增删）"></textarea>
+                  <label class="field-label" v-if="taskForm.kind === 'work_verify'" for="task-expected">预期字段（每行 字段名: 期望值）</label>
+                  <textarea id="task-expected" v-if="taskForm.kind === 'work_verify'" data-testid="task-panel-expected" v-model="taskForm.expected" :disabled="taskCreating" placeholder="订单号: A1024"></textarea>
+                  <button class="secondary-button" data-testid="task-panel-create-submit" type="button" :disabled="taskCreating || !live" @click="createTask">{{ taskCreating ? '创建中…' : '创建任务' }}</button>
+                </div>
+                <p v-if="taskNotice" class="task-notice" role="alert" data-testid="task-panel-notice">{{ taskNotice }}</p>
+                <div class="stale-banner" v-if="live && tasks.status === 'error'"><div><b>任务列表未更新</b><span>{{ tasks.error }}。以下内容可能已过期。</span></div><button class="text-button" type="button" @click="loadTasks()">重试</button></div>
+                <div class="task-list" v-if="tasks.items.length">
+                  <article v-for="task in tasks.items" :key="task.id" class="task-card" :data-testid="'task-card-' + task.id" @click="openTask(task)">
+                    <header><b>{{ task.goal }}</b><span class="task-status-chip" :class="'task-' + task.status">{{ taskStatusLabel(task.status) }}</span></header>
+                    <small>{{ modeLabels[task.mode] }} · {{ task.kind === 'life_schedule' ? '生活通知' : '字段核验' }} · 待执行 {{ task.stepCounts.pending || 0 }} / 已完成 {{ task.stepCounts.done || 0 }}{{ task.stepCounts.unknown ? ' · 待核对 ' + task.stepCounts.unknown : '' }}</small>
+                    <footer><button class="text-button" type="button" :data-testid="'task-panel-open-' + task.id" @click="openTask(task)">打开详情</button></footer>
+                  </article>
+                  <button v-if="tasks.items.length < tasks.total" class="text-button rail-more" type="button" :disabled="tasks.status === 'loading'" @click="loadMoreTasks()">加载更多（{{ tasks.total - tasks.items.length }}）</button>
+                </div>
+                <div class="empty-state" v-else-if="live"><b>还没有任务</b><span>填写目标后创建；创建后可随时暂停、接管或补充信息。</span></div>
+                <div class="empty-state" v-else><b>演示模式不可创建任务</b><span>连接本地 API 后即可发起，无需选择岗位。</span></div>
+              </section>
+              <section v-else-if="activeTask" class="task-detail" aria-labelledby="task-detail-title">
+                <button class="plugin-back" type="button" data-testid="task-panel-back" @click="backToTaskList">← 任务列表</button>
+                <header class="panel-section-head">
+                  <div><span class="section-kicker">{{ modeLabels[activeTask.mode] }} · {{ taskStatusLabel(activeTask.status) }}</span><h2 id="task-detail-title" class="panel-title" tabindex="-1">{{ activeTask.goal }}</h2></div>
+                  <span class="section-meta">{{ activeTask.kind === 'life_schedule' ? '生活通知' : '字段核验' }}</span>
+                </header>
+                <p v-if="taskNotice" class="task-notice" role="alert" data-testid="task-panel-notice">{{ taskNotice }}</p>
+                <div class="task-controls">
+                  <button v-if="activeTask.status !== 'suspended' && activeTask.status !== 'completed' && activeTask.status !== 'failed'" class="ghost-button" type="button" :disabled="taskBusy" @click="suspendTask()">暂停</button>
+                  <button v-if="activeTask.status === 'suspended'" class="ghost-button" type="button" :disabled="taskBusy" @click="resumeTask()">恢复</button>
+                  <button v-if="activeTask.mode !== 'assist' && activeTask.status !== 'completed' && activeTask.status !== 'failed'" class="ghost-button" type="button" :disabled="taskBusy" @click="takeoverTask()">接管</button>
+                  <button v-if="activeTask.mode === 'delegate' && hasRunnableSteps && ['ready','waiting_user'].includes(activeTask.status)" class="secondary-button" type="button" data-testid="task-panel-run-all" :disabled="taskBusy" @click="runAllTask()">授权并执行全部</button>
+                </div>
+                <section class="side-section" data-testid="task-panel-authorization-scope">
+                  <div class="section-title"><h3>授权范围</h3><span>{{ activeTask.mode === 'delegate' ? '本人确认' : '当前模式' }}</span></div>
+                  <ul v-if="activeTask.scope && activeTask.scope.length">
+                    <li v-for="item in activeTask.scope" :key="item"><code>{{ item }}</code><span v-if="activeTask.steps.find((step) => step.step_id === item)"> · {{ activeTask.steps.find((step) => step.step_id === item).name }}</span></li>
+                  </ul>
+                  <p v-else>未填写授权范围；授权代办不能执行未列出的动作。</p>
+                </section>
+                <ol class="task-steps" data-testid="task-panel-steps">
+                  <li v-for="step in activeTask.steps" :key="step.step_id" class="task-step" :data-testid="'task-panel-step-' + step.step_id" :class="'step-' + step.status">
+                    <div class="task-step-head">
+                      <b>{{ step.name }}</b>
+                      <span class="task-status-chip" :class="'step-chip-' + step.status">{{ stepLabels[step.status] || step.status }}</span>
+                      <span v-if="step.external" class="task-external-chip">外发 · 单独确认</span>
+                    </div>
+                    <p class="task-step-result" v-if="step.result">{{ step.result }}</p>
+                    <p class="task-step-error" v-if="step.error_code" role="alert">{{ stepLabels[step.status] }}（{{ step.error_code }}）</p>
+                    <div class="task-step-actions">
+                      <button v-if="step.status === 'pending'" class="secondary-button" type="button" :data-testid="'task-panel-run-' + step.step_id" :disabled="taskBusy" @click="runTaskStep(step.step_id)">{{ step.external ? '执行（需已确认）' : '执行' }}</button>
+                      <button v-if="step.external && !step.confirmed_at && (step.status === 'pending' || step.status === 'blocked')" class="ghost-button" type="button" :data-testid="'task-panel-confirm-' + step.step_id" :disabled="taskBusy" @click="confirmTaskStep(step.step_id)">确认外发</button>
+                      <button v-if="step.status === 'unknown'" class="ghost-button" type="button" :data-testid="'task-panel-review-' + step.step_id" :disabled="taskBusy" @click="reviewTaskStep(step.step_id)">我已核对</button>
+                    </div>
+                  </li>
+                </ol>
+                <section class="side-section">
+                  <div class="section-title"><h3>实际结果（草稿）</h3><span>服务端产出</span></div>
+                  <pre class="task-draft-view" data-testid="task-panel-draft">{{ taskDraftView }}</pre>
+                </section>
+                <section class="side-section">
+                  <div class="section-title"><h3>补充信息</h3><span>随时可写</span></div>
+                  <textarea class="forget-input" data-testid="task-panel-note" v-model="taskDraftNote" :disabled="taskBusy" placeholder="补充说明、更正或偏好…"></textarea>
+                  <button class="text-button" type="button" :disabled="taskBusy" @click="saveTaskDraft">保存补充</button>
+                </section>
+              </section>
             </div>
             <div id="dock-panel-plugins" class="dock-panel plugin-shell" role="tabpanel" aria-labelledby="dock-tab-plugins" v-show="dock === 'plugins'">
               <section v-if="!activePlugin" class="plugin-manager" aria-labelledby="plugin-manager-title">

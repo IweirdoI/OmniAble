@@ -40,3 +40,4 @@
 - 20261130-000851 Linnea <2312809203@qq.com>: Preserve the exact TASK-030 contributor review record from PR #86.
 - 20261201-165717 HXFhappiness <204864123+HXFhappiness@users.noreply.github.com>: TASK-014 UI 交付 PR #90（e18466f）：记忆库浏览面板/模块/测试，前端 137+浏览器 6 场景全过；真机分页遗留按 TASK-007；转 review
 - 20261201-192848 Linnea <2312809203@qq.com>: 合并 PR #89 与 #90，核对并保留 TASK-037 与 TASK-014 交付记录
+- 20261203-104840 Linnea <2312809203@qq.com>: Merge #95 and #96: preserve the TASK-052 and TASK-036 task rows
