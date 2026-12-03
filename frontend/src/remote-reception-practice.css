@@ -11,3 +11,20 @@
 .remote-practice dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 0; }
 .remote-practice dd { margin: 0; }
 .remote-practice .remote-practice-error { color: var(--danger); }
+
+.robot-dock { overflow: auto; }
+.robot-dock .robot-practice { border: 0; padding: 16px; }
+.robot-practice p, .robot-practice h2, .robot-practice h3 { margin: 0; }
+.robot-practice p:empty { position: absolute; }
+.robot-practice h3 { font-size: 15px; }
+.robot-practice .robot-station {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+.robot-station h3 { display: flex; justify-content: space-between; gap: 8px; }
+.robot-station h3 small { color: var(--muted); font-weight: 400; }
+.robot-station ul { display: grid; gap: 4px; padding: 0; margin: 0; list-style: none; }
+.robot-station li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; padding: 6px 8px; }
+.robot-station li.on-display { border-radius: var(--radius-sm); background: var(--panel-raised); color: var(--accent); }

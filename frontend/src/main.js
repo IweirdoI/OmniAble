@@ -4,6 +4,7 @@ import IngestionPanel from './IngestionPanel.js'
 import WorkspacePanel from './WorkspacePanel.js'
 import ProjectLibrary from './ProjectLibrary.js'
 import TaskWorkspace from './TaskWorkspace.js'
+import RemoteReceptionPractice from './RemoteReceptionPractice.js'
 import { fileLink } from './workspace.js'
 import { authHeaders, requestApi } from './ingestion.js'
 import { marked } from 'marked'
@@ -74,7 +75,7 @@ const greeting = () => ({ ...greetingMessage })
 const EMPTY_FORGET = '尚未执行遗忘操作。'
 
 createApp({
-  components: { IngestionPanel, WorkspacePanel, ProjectLibrary, TaskWorkspace },
+  components: { IngestionPanel, WorkspacePanel, ProjectLibrary, TaskWorkspace, RemoteReceptionPractice },
   setup() {
     const compactViewport = window.matchMedia('(max-width: 900px)')
     const user = ref('demo_user')
@@ -203,9 +204,9 @@ createApp({
         await nextTick()
         document.querySelector('[data-panel-title="tasks"]')?.focus({ preventScroll: true })
         await loadTasks()
-      } else if (nextDock === 'plugins') {
+      } else if (nextDock === 'plugins' || nextDock === 'robot') {
         await nextTick()
-        document.querySelector('[data-panel-title="plugins"]')?.focus({ preventScroll: true })
+        document.querySelector('[data-panel-title="' + nextDock + '"]')?.focus({ preventScroll: true })
       } else {
         await focusDataPanel(activeTab.value)
       }
@@ -238,7 +239,17 @@ createApp({
       dock.value = nextDock
       if (nextDock === 'tasks') loadTasks()
     }
-    const dockTabs = ['workspace', 'memory', 'tasks', 'plugins']
+    const dockTabs = [
+      { id: 'workspace', label: '工作区', icon: '▤', title: '文件与网页' },
+      { id: 'memory', label: '记忆', icon: '◇', title: '记忆' },
+      { id: 'tasks', label: '任务', icon: '✓', title: '任务' },
+      { id: 'plugins', label: '插件', icon: '▦', title: '扩展' },
+      { id: 'robot', label: '机械臂', icon: '⚙', title: '机械臂' },
+    ]
+    const dockTitle = computed(() => dockTabs.find(tab => tab.id === dock.value)?.title)
+    const robotOpened = ref(false)
+    watch(dock, value => { if (value === 'robot') robotOpened.value = true })
+    const robotVisible = computed(() => surface.value === 'chat' && sidebarOpen.value && dock.value === 'robot' && !menuOpen.value)
     const onDockKeydown = (event, index) => {
       let next = index
       if (event.key === 'ArrowRight') next = (index + 1) % dockTabs.length
@@ -247,8 +258,8 @@ createApp({
       else if (event.key === 'End') next = dockTabs.length - 1
       else return
       event.preventDefault()
-      selectDock(dockTabs[next])
-      nextTick(() => document.getElementById('dock-tab-' + dockTabs[next])?.focus())
+      selectDock(dockTabs[next].id)
+      nextTick(() => document.getElementById('dock-tab-' + dockTabs[next].id)?.focus())
     }
     const closePanel = async () => {
       if (!sidebarOpen.value) return
@@ -1278,6 +1289,7 @@ createApp({
       { id: 'panel.workspace', name: '打开工作区', aliases: ['工作区', '文件'], help: '查看文件、变更与网页', run: () => openDock('workspace') },
       { id: 'panel.memory', name: '打开记忆面板', aliases: ['记忆面板'], help: '总览、偏好、召回与遗忘', run: () => openDock('memory') },
       { id: 'panel.plugins', name: '打开插件', aliases: ['插件'], help: '查看已启用插件', run: () => openDock('plugins') },
+      { id: 'panel.robot', name: '打开机械臂面板', aliases: ['机械臂', '设备'], help: '观察模拟现场和练习设备控制', run: () => openDock('robot') },
       { id: 'chat.focus', name: '回到对话输入框', aliases: ['输入框', '回到对话'], help: '切回对话界面并聚焦输入框', run: () => openChat() },
       { id: 'task.panel', name: '打开任务面板', aliases: ['任务', '我的任务'], help: '查看任务列表与执行进度', run: () => openTaskPanel() },
       { id: 'task.new', name: '新建任务', aliases: ['创建任务', '委托任务'], help: '在任务面板聚焦目标输入框', enabled: () => live.value, run: async () => { await openTaskPanel(); await nextTick(); document.getElementById('task-goal')?.focus({ preventScroll: true }) } },
@@ -1398,7 +1410,8 @@ createApp({
     return {
       surface, openProject, openChat, openTasks, askFromProject,
       menuOpen, menuButton, openMenu, closeMenu, returnToChat, trapMenuFocus,
-      dock, selectDock, openDock, sidebarOpen, sidebarWide, toggleSidebar, closePanel, onDockKeydown,
+      dock, dockTabs, dockTitle, selectDock, openDock, sidebarOpen, sidebarWide, toggleSidebar, closePanel, onDockKeydown,
+      robotOpened, robotVisible,
       workspaceTarget, workspaceRefresh, openWorkspace, openChatLink,
       decideConfirmation, confirmationLabels, confirmationStatusLabels,
       stopMessage, runLabels, stageLabels, useMemory, saveMemory, newChat,
@@ -1462,6 +1475,7 @@ createApp({
             <button type="button" @click="openProject"><span><b>项目资料</b><small>文件、知识页与记忆流转</small></span></button>
             <button type="button" @click="openDock('workspace', $event.currentTarget)"><span class="menu-icon" aria-hidden="true">▤</span><span><b>工作区</b><small>文件、变更与网页</small></span></button>
             <button type="button" @click="openDock('plugins', $event.currentTarget)"><span class="menu-icon" aria-hidden="true">▦</span><span><b>插件</b><small>{{ installedPluginCount }} 个已启用</small></span></button>
+            <button type="button" data-testid="mobile-open-robot" @click="openDock('robot', menuButton)"><span class="menu-icon" aria-hidden="true">⚙</span><span><b>机械臂</b><small>现场观察与模拟操控</small></span></button>
             <button type="button" @click="showPanel('overview', $event.currentTarget)"><span class="menu-icon" aria-hidden="true">◇</span><span><b>记忆总览</b><small>同步、统计与偏好</small></span></button>
             <button type="button" @click="showPanel('ingestion', $event.currentTarget)"><span class="menu-icon" aria-hidden="true">↥</span><span><b>接入</b><small>上传文件或录入记忆</small></span></button>
             <button type="button" @click="showPanel('forget', $event.currentTarget)"><span class="menu-icon" aria-hidden="true">⌫</span><span><b>遗忘</b><small>确认范围后删除记忆</small></span></button>
@@ -1472,6 +1486,13 @@ createApp({
         <div class="menu-backdrop" v-if="menuOpen" @click="closeMenu" aria-hidden="true"></div>
       </header>
 
+      <nav class="activity-rail" aria-label="辅助面板快捷入口">
+        <button v-for="tab in dockTabs" :key="tab.id" type="button" :data-testid="'activity-' + tab.id"
+          :aria-label="'打开' + tab.label + '面板'" :title="tab.label" :aria-controls="'dock-panel-' + tab.id"
+          :aria-pressed="surface === 'chat' && sidebarOpen && dock === tab.id" @click="openDock(tab.id, $event.currentTarget)">
+          <span aria-hidden="true">{{ tab.icon }}</span>
+        </button>
+      </nav>
       <TaskWorkspace :key="'tasks-' + user" :user="user" :live="live" :visible="surface === 'tasks'" :inert="menuOpen" />
       <ProjectLibrary v-show="surface === 'project'" :key="'projects-' + user" :inert="menuOpen" :user="user" :live="live" :visible="surface === 'project'" :busy-chat="sending || syncing || ingesting" @chat="openChat" @workspace="openDock('workspace')" @memory="showPanel('overview')" @ingest="openIngestion" @ask="askFromProject" @forget="prepareForget" />
       <main class="dual-layout" v-show="surface === 'chat'" :inert="menuOpen" :class="{ 'sidebar-hidden': !sidebarOpen, 'sidebar-wide': sidebarOpen && sidebarWide, 'mobile-panel-open': sidebarOpen }">
@@ -1628,17 +1649,21 @@ createApp({
         <aside class="memory-panel" v-show="sidebarOpen" aria-labelledby="context-panel-title">
           <header class="context-head">
             <button class="context-back" type="button" @click="closePanel">← 返回聊天</button>
-            <div class="context-heading"><span class="section-kicker">辅助面板</span><h2 id="context-panel-title" tabindex="-1">{{ dock === 'workspace' ? '文件与网页' : dock === 'plugins' ? '扩展' : '记忆' }}</h2></div>
+            <div class="context-heading"><span class="section-kicker">辅助面板</span><h2 id="context-panel-title" tabindex="-1">{{ dockTitle }}</h2></div>
             <button v-if="dock === 'memory'" class="dock-expand" type="button" :aria-label="sidebarWide ? '还原面板宽度' : '扩宽面板'" :title="sidebarWide ? '还原面板宽度' : '扩宽面板'" @click="sidebarWide = !sidebarWide">{{ sidebarWide ? '⤡' : '⤢' }}</button>
             <button class="icon-button context-close" type="button" data-testid="context-close" aria-label="关闭辅助面板" @click="closePanel">×</button>
           </header>
           <nav class="dock-tabs" role="tablist" aria-label="辅助面板">
-            <button type="button" role="tab" id="dock-tab-workspace" aria-controls="dock-panel-workspace" :aria-selected="dock === 'workspace'" :tabindex="dock === 'workspace' ? 0 : -1" :class="{ active: dock === 'workspace' }" @keydown="onDockKeydown($event, 0)" @click="selectDock('workspace')">工作区</button>
-            <button type="button" role="tab" id="dock-tab-memory" aria-controls="dock-panel-memory" :aria-selected="dock === 'memory'" :tabindex="dock === 'memory' ? 0 : -1" :class="{ active: dock === 'memory' }" @keydown="onDockKeydown($event, 1)" @click="selectDock('memory')">记忆</button>
-            <button type="button" role="tab" id="dock-tab-tasks" aria-controls="dock-panel-tasks" :aria-selected="dock === 'tasks'" :tabindex="dock === 'tasks' ? 0 : -1" :class="{ active: dock === 'tasks' }" @keydown="onDockKeydown($event, 2)" @click="selectDock('tasks')">任务</button>
-            <button type="button" role="tab" id="dock-tab-plugins" aria-controls="dock-panel-plugins" :aria-selected="dock === 'plugins'" :tabindex="dock === 'plugins' ? 0 : -1" :class="{ active: dock === 'plugins' }" @keydown="onDockKeydown($event, 3)" @click="selectDock('plugins')">插件 <span class="dock-count">{{ installedPluginCount }}</span></button>
+            <button v-for="(tab, index) in dockTabs" :key="tab.id" type="button" role="tab" :id="'dock-tab-' + tab.id"
+              :aria-controls="'dock-panel-' + tab.id" :aria-selected="dock === tab.id" :tabindex="dock === tab.id ? 0 : -1"
+              :class="{ active: dock === tab.id }" @keydown="onDockKeydown($event, index)" @click="selectDock(tab.id)">
+              {{ tab.label }} <span v-if="tab.id === 'plugins'" class="dock-count">{{ installedPluginCount }}</span>
+            </button>
           </nav>
           <div class="context-body">
+            <div id="dock-panel-robot" class="dock-panel robot-dock" role="tabpanel" aria-labelledby="dock-tab-robot" v-show="dock === 'robot'" @keydown.esc.stop="closePanel">
+              <RemoteReceptionPractice v-if="robotOpened" :key="'robot-' + user" :active="robotVisible" device-only />
+            </div>
             <div id="dock-panel-workspace" class="dock-panel" role="tabpanel" aria-labelledby="dock-tab-workspace" v-show="dock === 'workspace'">
               <WorkspacePanel :key="'workspace-' + user" :visible="sidebarOpen && dock === 'workspace'" :target="workspaceTarget" :refresh-key="workspaceRefresh" />
             </div>

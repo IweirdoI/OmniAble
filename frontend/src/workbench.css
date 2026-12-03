@@ -9,6 +9,42 @@ html, body { width: 100%; max-width: 100%; overflow: hidden; }
 .memory-panel { height: 100%; }
 .memory-panel[style*="display: none"] + * { min-width: 0; }
 
+.activity-rail { display: none; }
+@media (min-width: 901px) {
+  .app-shell { grid-template-columns: 56px minmax(0, 1fr); }
+  .app-shell > .topbar { grid-column: 1 / -1; grid-row: 1; }
+  .app-shell > main { grid-column: 2; grid-row: 2; }
+  .activity-rail {
+    grid-column: 1;
+    grid-row: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 12px 6px;
+    overflow-y: auto;
+    background: var(--bg);
+    border-right: 1px solid var(--border);
+  }
+  .activity-rail button {
+    display: grid;
+    place-items: center;
+    flex: 0 0 44px;
+    width: 42px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 21px;
+  }
+  .activity-rail button:hover { background: var(--panel-raised); color: var(--text); }
+  .activity-rail button[aria-pressed="true"] {
+    background: var(--panel-raised);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+}
+
 button, a, input, textarea, select, summary { touch-action: manipulation; }
 @media (max-width: 600px) { .surface-nav { display: none; } }
 .chat-composer textarea, .forget-input, .ingest-form textarea, .ingest-form input, .ingest-form select { scroll-margin-bottom: 12px; }

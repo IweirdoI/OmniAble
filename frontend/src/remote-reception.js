@@ -365,9 +365,7 @@ export function createRemoteSession({
         return fail('revision_changed', record.note)
       }
       const target = byKey.get(record.targetKey)
-      if (record.action === 'switch_display') {
-        device.displaySlot = target.slot
-      }
+      device.displaySlot = target.slot
       device.stateVersion += 1
       record.status = 'executed'
       log('device_executed', `${record.action} -> ${record.targetKey} @v${device.stateVersion}`)
