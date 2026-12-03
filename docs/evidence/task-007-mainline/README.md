@@ -5,6 +5,10 @@ TASK-007 正式验收脚本和既有对照脚本复测。目标：确认移除�
 合入版在目标规模下的串行完整 recall P95 ≤ 500 ms，并记录并发、混合查询
 与聊天项。
 
+本目录中 optimized 报告均由脚本在**干净提交
+`3ef75166b02a6ec7ded935a0cd22b9cacebcb71c`**（PR #97）上生成，报告
+`git_commit` / `commit` 字段即为该 SHA；baseline 报告对应 `0bff3d5`。
+
 ## 环境
 
 - Windows 10.0.19044，AMD Ryzen 7 7840H（8C/16T），31.3 GiB
@@ -39,11 +43,11 @@ python scripts/windows_recall_retest.py --workspace <checkout> --vectors <fixtur
 
 | 指标 | 基线 `0bff3d5` | 优化分支 |
 | --- | ---: | ---: |
-| **完整 recall P95（scale_user）** | **655.82 ms（FAIL）** | **308.64 ms（PASS）** |
-| 完整 recall P50 | 612.46 ms | 285.95 ms |
+| **完整 recall P95（scale_user）** | **655.82 ms（FAIL）** | **317.44 ms（PASS）** |
+| 完整 recall P50 | 612.46 ms | 290.78 ms |
 | Recall@5 / Hit@1 | 0.9 / 0.9 | 0.9 / 0.9 |
-| 4 并发 × 5 轮 P95 | 3050.27 ms | 2131.20 ms |
-| 4 并发吞吐 / 失败率 | 1.37 req/s / 0 | 2.10 req/s / 0 |
+| 4 并发 × 5 轮 P95 | 3050.27 ms | 2035.22 ms |
+| 4 并发吞吐 / 失败率 | 1.37 req/s / 0 | 2.08 req/s / 0 |
 | 聊天 | 503 缺测 | 503 缺测 |
 
 原始报告：`official-scale-baseline.json/.md`、`official-scale-optimized.json/.md`。
@@ -55,20 +59,26 @@ python scripts/windows_recall_retest.py --workspace <checkout> --vectors <fixtur
 
 | 指标 | 基线 `0bff3d5` | 优化分支 |
 | --- | ---: | ---: |
-| 完整 recall P50 | 268.54 ms | 204.22 ms |
-| 完整 recall P95 | 372.45 ms | 299.02 ms |
+| 完整 recall P50 | 268.54 ms | 203.61 ms |
+| 完整 recall P95 | 372.45 ms | 315.71 ms |
 
 报告：`profile-mixed-450-baseline.json`、`profile-mixed-450-optimized.json`。
 该组为金标问句 + 规模前缀的混合负载，用于回答“移除跨请求缓存后混合负载
 还能否压在 500 ms 内”，不能替代正式规模查询判定。
 
-### 3. TASK-038 冷暖复测（主线基线，单列记录）
+### 3. TASK-038 冷暖复测（基线与优化分支，单列记录）
 
-- 预热（`--warm-cache` 会先跑指定查询）：串行 P50/P95 **338.3 / 352.9 ms**；
-  首条 **638.0 ms** 单列。这是预热口径，不代表冷查询。
-- 关闭 embedding cache（对照）：串行 P95 **684.2 ms**；4 并发 P95
-  2338.89 ms、2.01 req/s、失败率 0。
-- 报告：`retest-warm-baseline.json`、`retest-off-baseline.json`。
+| 场景 | 首条 | 串行 P50 / P95 | 4 并发 P95 | 并发吞吐 / 失败率 |
+| --- | ---: | ---: | ---: | ---: |
+| 基线 `0bff3d5` 预热 | 638.0 | 338.3 / 352.9 | — | — |
+| 基线关闭 embedding cache | 598.9 | 641.6 / 684.2 | 2338.9 | 2.01 / 0 |
+| **优化 `3ef7516` 预热** | **576.5** | **285.1 / 308.5** | **1300.5** | **3.94 / 0** |
+| 优化关闭 embedding cache | 530.4 | 577.1 / 606.5 | 2259.8 | 2.40 / 0 |
+
+预热（`--warm-cache` 会先跑指定查询）不代表冷查询，首条单独列出；关闭
+embedding cache 为对照，不是目标配置（默认容量 1024）。
+报告：`retest-warm-baseline.json`、`retest-off-baseline.json`、
+`retest-warm-optimized.json`、`retest-off-optimized.json`。
 
 ### 4. 聊天项
 
@@ -96,8 +106,8 @@ python scripts/windows_recall_retest.py --workspace <checkout> --vectors <fixtur
 
 ## 结论与遗留
 
-- 正式规模查询的串行完整 recall P95 由 655.82 ms 降至 **308.64 ms**，
+- 正式规模查询的串行完整 recall P95 由 655.82 ms 降至 **317.44 ms**，
   达到 ≤500 ms 判定口径。
-- 混合查询对照 372.45 → 299.02 ms；预热 352.9 ms、首条 638.0 ms 按
-  队长要求分别标注，不与正式判定混用。
+- 混合查询对照 372.45 → 315.71 ms；预热 352.9 / 308.5 ms、首条
+  638.0 / 576.5 ms 按队长要求分别标注，不与正式判定混用。
 - 聊天耗时仍缺测，需本地模型服务或获准的 SiliconFlow 密钥。
