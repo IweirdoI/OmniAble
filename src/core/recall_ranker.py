@@ -376,6 +376,11 @@ def _lowered_content(content: str) -> str:
     return content.lower()
 
 
+def clear_lowered_cache() -> None:
+    """删除/遗忘后清空正文缓存：已删除文本不得继续驻留进程内（复审项）。"""
+    _lowered_content.cache_clear()
+
+
 def _overlap_prepared(prepared: PreparedOverlap, content: str) -> int:
     """用预编译的查询侧对单个正文打分（与 term_overlap 完全等价）。"""
     body = _lowered_content(content or "")

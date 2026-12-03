@@ -306,6 +306,12 @@ class InMemoryMilvusClient:
             self._norms.pop(memory_id, None)
             self._invalidate_matrix()
         self._generation += 1
+        try:
+            # 已删除/已标记删除的正文不得继续驻留进程内 LRU（复审项）
+            from src.core.recall_ranker import clear_lowered_cache
+            clear_lowered_cache()
+        except Exception:  # noqa: BLE001 - 缓存清理失败不影响删除语义
+            pass
         return True
 
     def delete_by_filters(

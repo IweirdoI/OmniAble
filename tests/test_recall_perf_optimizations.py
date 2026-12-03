@@ -157,6 +157,72 @@ def test_milvus_hard_delete_bumps_generation():
         mod.MilvusClient.get_by_id = original_get
 
 
+def _patched_delete_client(fake_delete):
+    """构造注入 fake transport 的 MilvusClient（不连真实库）。"""
+    from src.knowledge.memory_service.milvus_client import MilvusClient
+    import src.knowledge.memory_service.milvus_client as mod
+    client = MilvusClient.__new__(MilvusClient)
+    client.client = type("F", (), {"delete": lambda self, **kwargs: fake_delete()})()
+    client.collection = "c"
+    client.uri = "memory://unit"
+    client._generation = 3
+    client._generation_lock = __import__("threading").Lock()
+    client._generation_path = None
+    client._generation_conn = None
+    client._ensure_connected = lambda: None
+    client.get_by_id = lambda mid, include_embedding=False: {"memory_id": mid}
+    return client, mod
+
+
+def test_delete_that_raises_after_storage_mutation_still_bumps_generation():
+    """复审故障注入：底层删除已发生但调用抛错，写代仍须推进。"""
+    calls = []
+
+    def delete_then_raise():
+        calls.append("deleted")
+        raise RuntimeError("injected after delete")
+
+    client, _ = _patched_delete_client(delete_then_raise)
+    with pytest.raises(RuntimeError):
+        client.delete("m1", soft=False)
+    assert calls == ["deleted"]
+    assert client.generation == 4, "删除已发生时写代不得停留在旧值"
+
+
+def test_delete_clears_lowered_content_cache():
+    """复审：硬删除后正文 LRU 不得继续保留已删除文本。"""
+    from src.core.recall_ranker import _lowered_content, clear_lowered_cache
+    clear_lowered_cache()
+    secret = "已删除的机密正文 12345"
+    assert _lowered_content(secret) == secret.lower()
+    assert _lowered_content.cache_info().currsize > 0
+
+    client, _ = _patched_delete_client(lambda: None)
+    assert client.delete("m1", soft=False) is True
+    assert _lowered_content.cache_info().currsize == 0, "删除后正文缓存必须清空"
+
+
+def test_generation_sidecar_failure_does_not_fail_delete(tmp_path):
+    """边车不可用只降级跨客户端通知，不得把已完成的删除报成失败。"""
+    from src.knowledge.memory_service.milvus_client import MilvusClient
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a dir", encoding="utf-8")
+    client = MilvusClient.__new__(MilvusClient)
+    client.client = type("F", (), {"delete": lambda self, **kwargs: None})()
+    client.collection = "c"
+    client.uri = str(tmp_path / "db")
+    client._generation = 0
+    client._generation_lock = __import__("threading").Lock()
+    # 父路径是文件：建边车目录必然失败，两次重试都降级
+    client._generation_path = blocker / "gen.db"
+    client._generation_conn = None
+    client._ensure_connected = lambda: None
+    client.get_by_id = lambda mid, include_embedding=False: {"memory_id": mid}
+
+    assert client.delete("m1", soft=False) is True
+    assert client.generation == 1, "本地写代仍须递增"
+
+
 # ---------------------------------------------------------------------------
 # Milvus Lite growing segment 控制：每 N 次写入自动 flush
 # （复审：lite P95 超预算；实测未 flush 时检索 123ms，flush 后 17ms）

@@ -135,6 +135,33 @@ segments 需逐段扫描**。隔离实测（1,000 行、同机、同一查询）
 计数（无共享文件）。回归：`test_generation_is_shared_across_lite_clients`
 （A 递增后 B 立即可见，重启后的新客户端仍读到持久值）。
 
+故障注入（复审项）：
+- 写代推进放在存储调用的 `finally`：底层 insert/upsert/delete 已生效后
+  抛错时写代仍推进，另一客户端不会继续命中旧候选池；
+- 边车写入失败重连重试一次，仍失败则静默降级（本地写代递增、调用语义
+  不变，跨客户端由 15s TTL 兜底）；`generation` 读取同样容错；
+- 删除（软/硬）后清空正文小写 LRU，已删除文本不再驻留进程内
+  （`clear_lowered_cache`）。
+回归：`test_delete_that_raises_after_storage_mutation_still_bumps_generation`、
+`test_generation_sidecar_failure_does_not_fail_delete`、
+`test_delete_clears_lowered_content_cache`。
+
+### 5. 最终版本复测（边车写代 + 故障注入修复后）
+
+同一脚本同口径（`--scale 1000 --reps 30 --seed 42`，450 次采样），在
+最终代码（跨客户端边车写代、写失败仍推进写代、删除清正文 LRU）上重测：
+
+| 指标 | 边车前（368.53ms 版） | 最终版本 | 变化 |
+| --- | ---: | ---: | ---: |
+| **完整 recall P95** | **368.53 ms** | **226.87 ms** | **-38.4%** |
+| 完整 recall P50 | 211.35 ms | 131.10 ms | -38.0% |
+| vector_search P50 / P95 | 26.72 / 31.47 | 16.70 / 21.59 | -37% |
+| lexical_fetch P50 / P95 | 23.09 / 30.84 | 13.00 / 17.98 | -44% |
+| rerank P50 / P95 | 108.01 / 128.41 | 65.33 / 87.85 | -40% |
+
+报告：`milvus-lite-final-reps30.json`。边车读取为单行 SQLite SELECT，
+对 P95 无可见影响；最终版本 **P95 226.87ms ≤ 500ms**。
+
 ## 结论与遗留
 
 - memory 后端：P95 355.01ms ≤ 500ms ✓；主要收益来自词面命中上限
@@ -142,9 +169,9 @@ segments 需逐段扫描**。隔离实测（1,000 行、同机、同一查询）
 - 编码侧：查询向量 LRU 已生效（编码 P50≈0.04ms，P95 为冷启动首条）；
   冷启动单查询编码仍约 200-440ms，未做模型级优化（ONNX/量化属后续可选项，
   本轮不动模型与金标）。
-- Milvus Lite：二轮整改后 P95 **368.53ms**（原 757.02ms，-51.3%），
+- Milvus Lite：最终版本 P95 **226.87ms**（初测 757.02ms；边车前 368.53ms），
   **达到 ≤500ms 验收口径**。瓶颈不是 lite 引擎固定成本，而是逐条写入
   未 flush 的 growing segment 堆积；自动 flush 后 vector_search 由
-  ~200ms 降至 ~27ms。服务端 Milvus 不受该路径影响（默认不启用）。
+  ~200ms 降至 ~17-27ms。跨客户端写代边车与删除清缓存不改变延迟量级。
 - 金标未改：Recall@5 等语义指标口径与 TASK-038 证据一致（本轮脚本未重算
   金标召回，仅测延迟；回归测试保证相关性过滤行为不变）。

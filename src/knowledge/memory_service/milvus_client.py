@@ -160,8 +160,12 @@ metadata 的特殊性：注意列表中包含 metadata（JSON类型）。
     ) -> bool:
         self._ensure_connected()
         row = self._build_row(memory_id, content, embedding, metadata)
-        self.client.insert(collection_name=self.collection, data=[row])
-        self._bump_generation()
+        try:
+            self.client.insert(collection_name=self.collection, data=[row])
+        finally:
+            # 复审故障注入：底层 insert 可能已写入后抛错；写代必须推进，
+            # 否则另一客户端会继续命中不含新记录的旧候选池。
+            self._bump_generation()
         self._after_write()
         return True
 
@@ -170,12 +174,20 @@ metadata 的特殊性：注意列表中包含 metadata（JSON类型）。
         """写代计数：任何写操作（含其他客户端）递增，供只读缓存失效。"""
         if self._generation_path is not None:
             with self._generation_lock:
-                self._ensure_generation_store()
-                assert self._generation_conn is not None
-                row = self._generation_conn.execute(
-                    "SELECT value FROM generation WHERE id = 1").fetchone()
-                if row is not None:
-                    self._generation = int(row[0])
+                try:
+                    self._ensure_generation_store()
+                    assert self._generation_conn is not None
+                    row = self._generation_conn.execute(
+                        "SELECT value FROM generation WHERE id = 1").fetchone()
+                    if row is not None:
+                        self._generation = int(row[0])
+                except Exception:  # noqa: BLE001 - 边车不可用退回本地计数
+                    if self._generation_conn is not None:
+                        try:
+                            self._generation_conn.close()
+                        except Exception:  # noqa: BLE001
+                            pass
+                        self._generation_conn = None
         return self._generation
 
     def _ensure_generation_store(self) -> None:
@@ -199,19 +211,45 @@ metadata 的特殊性：注意列表中包含 metadata（JSON类型）。
         self._generation_conn = conn
 
     def _bump_generation(self) -> None:
+        """推进写代。边车异常不得把已发生的写入/删除报成失败。
+
+        本地计数始终递增；边车写入失败时重连重试一次，仍失败则静默降级
+        （跨客户端靠 15s TTL 兜底），保证调用语义与底层写入一致。
+        """
         with self._generation_lock:
             self._generation += 1
             if self._generation_path is None:
                 return
-            self._ensure_generation_store()
-            assert self._generation_conn is not None
-            self._generation_conn.execute(
-                "UPDATE generation SET value = value + 1 WHERE id = 1")
-            self._generation_conn.commit()
-            row = self._generation_conn.execute(
-                "SELECT value FROM generation WHERE id = 1").fetchone()
-            if row is not None:
-                self._generation = max(self._generation, int(row[0]))
+            for attempt in (1, 2):
+                try:
+                    self._ensure_generation_store()
+                    assert self._generation_conn is not None
+                    self._generation_conn.execute(
+                        "UPDATE generation SET value = value + 1 WHERE id = 1")
+                    self._generation_conn.commit()
+                    row = self._generation_conn.execute(
+                        "SELECT value FROM generation WHERE id = 1").fetchone()
+                    if row is not None:
+                        self._generation = max(self._generation, int(row[0]))
+                    return
+                except Exception:  # noqa: BLE001 - 可用性降级，不改变写结果
+                    if self._generation_conn is not None:
+                        try:
+                            self._generation_conn.close()
+                        except Exception:  # noqa: BLE001
+                            pass
+                        self._generation_conn = None
+                    if attempt == 2:
+                        return
+
+    @staticmethod
+    def _clear_text_caches() -> None:
+        """删除后清理词面/重排使用的正文缓存，避免已删除文本驻留。"""
+        try:
+            from src.core.recall_ranker import clear_lowered_cache
+            clear_lowered_cache()
+        except Exception:  # noqa: BLE001 - 缓存清理失败不影响删除语义
+            pass
 
     def close(self) -> None:
         """关闭底层连接与写代边车（幂等）。"""
@@ -421,8 +459,11 @@ metadata 的特殊性：注意列表中包含 metadata（JSON类型）。
         if new_embedding is not None:
             updated["embedding"] = new_embedding
 
-        self.client.upsert(collection_name=self.collection, data=[updated])
-        self._bump_generation()
+        try:
+            self.client.upsert(collection_name=self.collection, data=[updated])
+        finally:
+            # 复审故障注入：upsert 可能已写入后抛错，写代仍须推进
+            self._bump_generation()
         self._after_write()
         return True
 
@@ -433,22 +474,28 @@ metadata 的特殊性：注意列表中包含 metadata（JSON类型）。
         if self.get_by_id(memory_id) is None:
             return False
 
-        if soft:
-            return self.update(
-                memory_id,
-                {
-                    "is_deleted": True,
-                    "updated_at": self._now(),
-                },
-            )
-
-        self.client.delete(
-            collection_name=self.collection,
-            filter=f'memory_id == "{self._escape(memory_id)}"',
-        )
-        # TASK-007 复审：硬删除同样递增写代——否则词面候选池缓存返回旧记录
-        self._bump_generation()
-        return True
+        try:
+            if soft:
+                return self.update(
+                    memory_id,
+                    {
+                        "is_deleted": True,
+                        "updated_at": self._now(),
+                    },
+                )
+            try:
+                self.client.delete(
+                    collection_name=self.collection,
+                    filter=f'memory_id == "{self._escape(memory_id)}"',
+                )
+            finally:
+                # 复审：底层删除可能已生效后抛错；写代必须推进，否则
+                # 另一客户端继续从旧候选池读到已删除记录。
+                self._bump_generation()
+            return True
+        finally:
+            # 已删除/已标记删除的正文不得继续驻留进程内 LRU
+            self._clear_text_caches()
 
     def delete_by_filters(self, filters: dict[str, Any], soft: bool = True) -> list[str]:
         self._ensure_connected()
