@@ -1,0 +1,103 @@
+# TASK-007 主线合入版性能复测（2026-12-03）
+
+在主线 `0bff3d5`（PR #91 分阶段合入后）与基于同一提交的优化分支上，用
+TASK-007 正式验收脚本和既有对照脚本复测。目标：确认移除跨请求缓存后的
+合入版在目标规模下的串行完整 recall P95 ≤ 500 ms，并记录并发、混合查询
+与聊天项。
+
+## 环境
+
+- Windows 10.0.19044，AMD Ryzen 7 7840H（8C/16T），31.3 GiB
+- Python 3.12.10、torch 2.15.0+cpu、sentence-transformers 6.0.1、
+  pymilvus 2.6.17、Milvus Lite 3.2.2
+- BAAI/bge-m3 revision `5617a9f61b028005a4858fdac845db406aefb181`，
+  CPU 编码，1,024 维，`fallback=false`；模型加载在计时前完成
+- 每轮使用新的 Milvus Lite 文件库；金标语料与 `run_benchmarks --real`
+  同源，未改金标
+
+## 复现命令
+
+```powershell
+# 正式验收（500ms 判定口径：scale_user 串行完整 recall 的 P95）
+$env:OS_AGENT_EMBEDDING_BACKEND = "local"
+$env:OS_AGENT_MEMORY_BACKEND = "milvus"
+$env:OS_AGENT_MILVUS_URI = "<新库路径>.db"
+python scripts/windows_perf_acceptance.py --scale 1000 --reps 30 --workers 4 --rounds 5
+
+# 混合查询对照（450 样本）
+python scripts/recall_stage_profile.py --scale 1000 --reps 30 --seed 42
+
+# TASK-038 冷暖复测（warm 会先跑指定查询，属预热口径；首条单列）
+python scripts/windows_recall_retest.py --workspace <checkout> --vectors <fixture.npz> \
+  --model-revision 5617a9f61b028005a4858fdac845db406aefb181 \
+  --backend milvus-lite --database <新库>.db --warm-cache --output <warm.json>
+```
+
+## 结果
+
+### 1. 正式验收脚本（判定口径）
+
+| 指标 | 基线 `0bff3d5` | 优化分支 |
+| --- | ---: | ---: |
+| **完整 recall P95（scale_user）** | **655.82 ms（FAIL）** | **308.64 ms（PASS）** |
+| 完整 recall P50 | 612.46 ms | 285.95 ms |
+| Recall@5 / Hit@1 | 0.9 / 0.9 | 0.9 / 0.9 |
+| 4 并发 × 5 轮 P95 | 3050.27 ms | 2131.20 ms |
+| 4 并发吞吐 / 失败率 | 1.37 req/s / 0 | 2.10 req/s / 0 |
+| 聊天 | 503 缺测 | 503 缺测 |
+
+原始报告：`official-scale-baseline.json/.md`、`official-scale-optimized.json/.md`。
+并发的 P95、吞吐与失败率按约定单列，不参与 500 ms 判定。
+
+### 2. 混合查询 450 样本（对照，不用于 500 ms 判定）
+
+`recall_stage_profile.py --scale 1000 --reps 30 --seed 42`：
+
+| 指标 | 基线 `0bff3d5` | 优化分支 |
+| --- | ---: | ---: |
+| 完整 recall P50 | 268.54 ms | 204.22 ms |
+| 完整 recall P95 | 372.45 ms | 299.02 ms |
+
+报告：`profile-mixed-450-baseline.json`、`profile-mixed-450-optimized.json`。
+该组为金标问句 + 规模前缀的混合负载，用于回答“移除跨请求缓存后混合负载
+还能否压在 500 ms 内”，不能替代正式规模查询判定。
+
+### 3. TASK-038 冷暖复测（主线基线，单列记录）
+
+- 预热（`--warm-cache` 会先跑指定查询）：串行 P50/P95 **338.3 / 352.9 ms**；
+  首条 **638.0 ms** 单列。这是预热口径，不代表冷查询。
+- 关闭 embedding cache（对照）：串行 P95 **684.2 ms**；4 并发 P95
+  2338.89 ms、2.01 req/s、失败率 0。
+- 报告：`retest-warm-baseline.json`、`retest-off-baseline.json`。
+
+### 4. 聊天项
+
+本机没有可用的聊天模型服务：未运行 LM Studio/Ollama，`.env` 的
+`SILICONFLOW_API_KEY` 仍是 `.env.example` 占位符，`/agent/chat` 返回
+503（模型服务未就绪），本文件按缺测记录，不记为通过。
+后续有本地模型时，用 `AGENT_BASE_URL` / `AGENT_MODEL` 指向回环服务后直接
+测 `/agent/chat`；若团队采用 SiliconFlow，由有权限成员在测试机配置密钥，
+云端耗时单独记录。
+
+## 优化内容（纯性能，语义等价）
+
+1. `mentioned_project_aliases()`：没有任何别名被查询点名时直接返回。
+   原实现此后仍会对全部候选（1k 规模语料）扫描正文提取双语标签，而
+   `keys` 为空时该循环不可能新增别名。
+2. `extract_project_tags()`：正文不含拉丁字母时直接返回空结果。三个项目
+   标签正则都要求拉丁字母（`FACT project`、`Project:`、中文/英文双语名），
+   纯中文正文不可能命中。
+
+两处均不改变召回候选与排序；新增回归：
+`test_project_alias_expansion_stops_when_none_mentioned`、
+`test_project_tag_extraction_skips_pure_cjk_but_keeps_latin`。
+
+分支全量 `pytest`：**1140 passed, 6 skipped**。
+
+## 结论与遗留
+
+- 正式规模查询的串行完整 recall P95 由 655.82 ms 降至 **308.64 ms**，
+  达到 ≤500 ms 判定口径。
+- 混合查询对照 372.45 → 299.02 ms；预热 352.9 ms、首条 638.0 ms 按
+  队长要求分别标注，不与正式判定混用。
+- 聊天耗时仍缺测，需本地模型服务或获准的 SiliconFlow 密钥。

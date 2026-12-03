@@ -1,0 +1,511 @@
+{
+  "commit": "0bff3d5f8562d3a06c4b24821858a8ec91108b78",
+  "generated_at": "2026-12-03T12:50:33+08:00",
+  "env": {
+    "os": "Windows-10-10.0.19044-SP0",
+    "processor": "AMD64 Family 25 Model 117 Stepping 2, AuthenticAMD",
+    "ram_gb": 31.3,
+    "python": "3.12.10",
+    "torch": "2.15.0+cpu",
+    "sentence_transformers": "6.0.1",
+    "numpy": "2.5.5",
+    "pymilvus": "2.6.17",
+    "backend": "milvus-lite",
+    "milvus_lite": "3.2.2",
+    "model": "BAAI/bge-m3",
+    "model_revision": "5617a9f61b028005a4858fdac845db406aefb181",
+    "device": "cpu",
+    "dimension": 1024,
+    "fallback": false,
+    "torch_threads": 4,
+    "torch_interop_threads": 1,
+    "cache": "prewarmed"
+  },
+  "corpus": {
+    "sha256": "37726d2c3439b41629d99688057e0a96715e123010ed71e4afe8cb5454f1b002",
+    "seed": 42,
+    "gold_docs": 14,
+    "scale": 1000
+  },
+  "model_start_ms": 9452.117200009525,
+  "quality": {
+    "recall_at_5": 0.9,
+    "hit_at_1": 0.9,
+    "queries": [
+      {
+        "hit5": true,
+        "hit1": true
+      },
+      {
+        "hit5": false,
+        "hit1": false
+      },
+      {
+        "hit5": true,
+        "hit1": true
+      },
+      {
+        "hit5": true,
+        "hit1": true
+      },
+      {
+        "hit5": true,
+        "hit1": true
+      },
+      {
+        "hit5": true,
+        "hit1": true
+      },
+      {
+        "hit5": true,
+        "hit1": true
+      },
+      {
+        "hit5": true,
+        "hit1": true
+      },
+      {
+        "hit5": true,
+        "hit1": true
+      },
+      {
+        "hit5": true,
+        "hit1": true
+      }
+    ]
+  },
+  "serial": {
+    "index": 361,
+    "first_ms": 638.04629992228,
+    "samples_ms": [
+      314.71279996912926,
+      348.41239999514073,
+      351.0781000368297,
+      340.5281000304967,
+      354.38509995583445,
+      348.9424999570474,
+      336.071600089781,
+      318.69029998779297,
+      333.6860000854358,
+      330.3952000569552
+    ],
+    "p50_ms": 338.29985006013885,
+    "p95_ms": 352.8969499922823,
+    "max_ms": 354.38509995583445
+  },
+  "concurrency": {
+    "workers": 4,
+    "rounds": 5,
+    "wall_s": 6.372694000019692,
+    "ops_per_sec": 3.1383901376620624,
+    "failure_rate": 0.0,
+    "worker_samples": [
+      [
+        {
+          "index": 0,
+          "latency_ms": 988.9499000273645,
+          "ok": true,
+          "error_type": null
+        },
+        {
+          "index": 13,
+          "latency_ms": 1224.2548000067472,
+          "ok": true,
+          "error_type": null
+        },
+        {
+          "index": 26,
+          "latency_ms": 1290.2903999201953,
+          "ok": true,
+          "error_type": null
+        },
+        {
+          "index": 39,
+          "latency_ms": 1527.9639000073075,
+          "ok": true,
+          "error_type": null
+        },
+        {
+          "index": 52,
+          "latency_ms": 1339.2219999805093,
+          "ok": true,
+          "error_type": null
+        }
+      ],
+      [
+        {
+          "index": 7,
+          "latency_ms": 1296.1092999903485,
+          "ok": true,
+          "error_type": null
+        },
+        {
+          "index": 20,
+          "latency_ms": 1233.742200070992,
+          "ok": true,
+          "error_type": null
+        },
+        {
+          "index": 33,
+          "latency_ms": 1264.028999954462,
+          "ok": true,
+          "error_type": null
+        },
+        {
+          "index": 46,
+          "latency_ms": 1176.8504999345168,
+          "ok": true,
+          "error_type": null
+        },
+        {
+          "index": 59,
+          "latency_ms": 927.201300044544,
+          "ok": true,
+          "error_type": null
+        }
+      ],
+      [
+        {
+          "index": 14,
+          "latency_ms": 1124.947400065139,
+          "ok": true,
+          "error_type": null
+        },
+        {
+          "index": 27,
+          "latency_ms": 1048.2361000031233,
+          "ok": true,
+          "error_type": null
+        },
+        {
+          "index": 40,
+          "latency_ms": 1117.5047000870109,
+          "ok": true,
+          "error_type": null
+        },
+        {
+          "index": 53,
+          "latency_ms": 1717.9050000850111,
+          "ok": true,
+          "error_type": null
+        },
+        {
+          "index": 66,
+          "latency_ms": 1297.123899916187,
+          "ok": true,
+          "error_type": null
+        }
+      ],
+      [
+        {
+          "index": 21,
+          "latency_ms": 508.82450002245605,
+          "ok": true,
+          "error_type": null
+        },
+        {
+          "index": 34,
+          "latency_ms": 1649.9479999765754,
+          "ok": true,
+          "error_type": null
+        },
+        {
+          "index": 47,
+          "latency_ms": 708.3208999829367,
+          "ok": true,
+          "error_type": null
+        },
+        {
+          "index": 60,
+          "latency_ms": 1250.335199991241,
+          "ok": true,
+          "error_type": null
+        },
+        {
+          "index": 73,
+          "latency_ms": 1267.0800999039784,
+          "ok": true,
+          "error_type": null
+        }
+      ]
+    ],
+    "samples_ms": [
+      988.9499000273645,
+      1224.2548000067472,
+      1290.2903999201953,
+      1527.9639000073075,
+      1339.2219999805093,
+      1296.1092999903485,
+      1233.742200070992,
+      1264.028999954462,
+      1176.8504999345168,
+      927.201300044544,
+      1124.947400065139,
+      1048.2361000031233,
+      1117.5047000870109,
+      1717.9050000850111,
+      1297.123899916187,
+      508.82450002245605,
+      1649.9479999765754,
+      708.3208999829367,
+      1250.335199991241,
+      1267.0800999039784
+    ],
+    "p50_ms": 1242.0387000311166,
+    "p95_ms": 1653.3458499819972,
+    "max_ms": 1717.9050000850111
+  },
+  "phase_traces": [
+    {
+      "index": 0,
+      "stages": {
+        "vector_query": {
+          "ms": 15.808,
+          "candidates": 20,
+          "embedding_ms": 0.029099988751113415,
+          "search_ms": 15.68010007031262
+        },
+        "vector_convert": {
+          "ms": 0.246,
+          "kept": 20
+        },
+        "intent": {
+          "ms": 0.288,
+          "knowledge_intent": true,
+          "missing_terms": 0,
+          "should_lexical": true
+        },
+        "expanded_query": {
+          "ms": 0.098,
+          "rewritten": false
+        },
+        "rewrite_query": {
+          "ms": 0.002,
+          "candidates": 0
+        },
+        "lexical_fetch": {
+          "ms": 161.122,
+          "candidates": 1000
+        },
+        "lexical_match": {
+          "ms": 80.081,
+          "hits": 40,
+          "pool": 1000
+        },
+        "merge": {
+          "ms": 0.061,
+          "merged": 58
+        },
+        "rerank": {
+          "ms": 72.464,
+          "final": 5
+        },
+        "total": {
+          "ms": 330.186,
+          "strategy": "query_memory+lexical"
+        }
+      }
+    },
+    {
+      "index": 13,
+      "stages": {
+        "vector_query": {
+          "ms": 17.646,
+          "candidates": 20,
+          "embedding_ms": 0.025699962861835957,
+          "search_ms": 17.526600044220686
+        },
+        "vector_convert": {
+          "ms": 0.242,
+          "kept": 20
+        },
+        "intent": {
+          "ms": 0.26,
+          "knowledge_intent": true,
+          "missing_terms": 0,
+          "should_lexical": true
+        },
+        "expanded_query": {
+          "ms": 0.1,
+          "rewritten": false
+        },
+        "rewrite_query": {
+          "ms": 0.002,
+          "candidates": 0
+        },
+        "lexical_fetch": {
+          "ms": 150.954,
+          "candidates": 1000
+        },
+        "lexical_match": {
+          "ms": 78.215,
+          "hits": 40,
+          "pool": 1000
+        },
+        "merge": {
+          "ms": 0.048,
+          "merged": 57
+        },
+        "rerank": {
+          "ms": 79.357,
+          "final": 5
+        },
+        "total": {
+          "ms": 326.84,
+          "strategy": "query_memory+lexical"
+        }
+      }
+    },
+    {
+      "index": 26,
+      "stages": {
+        "vector_query": {
+          "ms": 16.357,
+          "candidates": 20,
+          "embedding_ms": 0.027399975806474686,
+          "search_ms": 16.234299982897937
+        },
+        "vector_convert": {
+          "ms": 0.246,
+          "kept": 20
+        },
+        "intent": {
+          "ms": 0.284,
+          "knowledge_intent": true,
+          "missing_terms": 0,
+          "should_lexical": true
+        },
+        "expanded_query": {
+          "ms": 0.1,
+          "rewritten": false
+        },
+        "rewrite_query": {
+          "ms": 0.002,
+          "candidates": 0
+        },
+        "lexical_fetch": {
+          "ms": 140.262,
+          "candidates": 1000
+        },
+        "lexical_match": {
+          "ms": 94.378,
+          "hits": 40,
+          "pool": 1000
+        },
+        "merge": {
+          "ms": 0.06,
+          "merged": 58
+        },
+        "rerank": {
+          "ms": 89.561,
+          "final": 5
+        },
+        "total": {
+          "ms": 341.263,
+          "strategy": "query_memory+lexical"
+        }
+      }
+    },
+    {
+      "index": 39,
+      "stages": {
+        "vector_query": {
+          "ms": 17.797,
+          "candidates": 20,
+          "embedding_ms": 0.026399968191981316,
+          "search_ms": 17.678000032901764
+        },
+        "vector_convert": {
+          "ms": 0.246,
+          "kept": 20
+        },
+        "intent": {
+          "ms": 0.268,
+          "knowledge_intent": true,
+          "missing_terms": 0,
+          "should_lexical": true
+        },
+        "expanded_query": {
+          "ms": 0.097,
+          "rewritten": false
+        },
+        "rewrite_query": {
+          "ms": 0.002,
+          "candidates": 0
+        },
+        "lexical_fetch": {
+          "ms": 133.866,
+          "candidates": 1000
+        },
+        "lexical_match": {
+          "ms": 99.633,
+          "hits": 40,
+          "pool": 1000
+        },
+        "merge": {
+          "ms": 0.049,
+          "merged": 56
+        },
+        "rerank": {
+          "ms": 69.993,
+          "final": 5
+        },
+        "total": {
+          "ms": 321.964,
+          "strategy": "query_memory+lexical"
+        }
+      }
+    },
+    {
+      "index": 52,
+      "stages": {
+        "vector_query": {
+          "ms": 15.081,
+          "candidates": 20,
+          "embedding_ms": 0.02729997504502535,
+          "search_ms": 14.957500039599836
+        },
+        "vector_convert": {
+          "ms": 0.247,
+          "kept": 20
+        },
+        "intent": {
+          "ms": 0.305,
+          "knowledge_intent": true,
+          "missing_terms": 0,
+          "should_lexical": true
+        },
+        "expanded_query": {
+          "ms": 0.101,
+          "rewritten": false
+        },
+        "rewrite_query": {
+          "ms": 0.002,
+          "candidates": 0
+        },
+        "lexical_fetch": {
+          "ms": 147.045,
+          "candidates": 1000
+        },
+        "lexical_match": {
+          "ms": 92.118,
+          "hits": 40,
+          "pool": 1000
+        },
+        "merge": {
+          "ms": 0.048,
+          "merged": 53
+        },
+        "rerank": {
+          "ms": 82.983,
+          "final": 5
+        },
+        "total": {
+          "ms": 337.945,
+          "strategy": "query_memory+lexical"
+        }
+      }
+    }
+  ],
+  "peak_working_set_bytes": 2218754048
+}

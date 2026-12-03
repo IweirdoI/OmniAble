@@ -31,6 +31,31 @@ def test_zero_lexical_limit_disables_lexical_supplement(monkeypatch):
     assert lexical_hits("项目部署", pool) == [], "上限为 0 时不下放词面命中"
 
 
+def test_project_alias_expansion_stops_when_none_mentioned(monkeypatch):
+    """没有别名被点名时不得再全量扫描正文（TASK-007 重查询性能回归）。"""
+    from src.core import recall_ranker
+
+    pool = [_item("m1", "普通内容 没有项目")]
+    monkeypatch.setattr(recall_ranker, "item_aliases", lambda item: [])
+
+    def fail(*_args, **_kwargs):
+        raise AssertionError("无命中别名时不应扫描正文提取项目标签")
+
+    monkeypatch.setattr(recall_ranker, "extract_project_tags", fail)
+    assert recall_ranker.mentioned_project_aliases("普通查询 没有项目", pool) == []
+
+
+def test_project_tag_extraction_skips_pure_cjk_but_keeps_latin():
+    """纯中文正文可跳过三个拉丁正则；含英文的项目标签仍必须解析。"""
+    from src.core.recall_ranker import extract_project_tags
+
+    pure = extract_project_tags("项目操作案例 纯中文正文 没有拉丁字母")
+    assert pure == {"project_ids": [], "project_aliases": [], "bilingual_pairs": []}
+
+    tagged = extract_project_tags("FACT project = acme-notes")
+    assert "acme-notes" in tagged["project_ids"]
+
+
 class _FlushRecorder:
     def __init__(self):
         self.flushes: list[str] = []
