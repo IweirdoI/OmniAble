@@ -12,7 +12,7 @@
 | TASK-004 | [P1] 固定 benchmark 哈希映射，消除跨进程跑分漂移 | 已完成 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/3 | 20261122-130750 |
 | TASK-005 | [P1] 修正 real 评测环境标记、缺测处理和偏好指标命名 | 已完成 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/4 | 20261122-151532 |
 | TASK-006 | [P1] 优化统计与偏好画像全量读取，建立规模和并发基线 | 已完成 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/5 | 20261122-144907 |
-| TASK-007 | [P1] Windows 桌面应用目标后端检索与并发性能验收，按瓶颈优化 | 待审查 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/6 | 20261201-233831 |
+| TASK-007 | [P1] Windows 桌面应用目标后端检索与并发性能验收，按瓶颈优化 | 待审查 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/6 | 20261203-105025 |
 | TASK-008 | [P1] 约束 SSE 后台线程生命周期、取消与并发资源 | 已完成 | Linnea | https://github.com/IweirdoI/mokoa-windows/issues/7 | 20261122-151536 |
 | TASK-009 | [P1] 修复 SSE 提前 EOF、部分失败及最终回答不一致 | 已完成 | Linnea | https://github.com/IweirdoI/mokoa-windows/issues/8 | 20261122-151543 |
 | TASK-010 | [P1] 显示记忆面板部分刷新失败，避免旧数据冒充已同步 | 已完成 | Linnea | https://github.com/IweirdoI/mokoa-windows/issues/9 | 20261122-185731 |
@@ -31,7 +31,7 @@
 | TASK-023 | [P1] 制定可离线验证的插件包格式与版本契约 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/31 | 20261201-195045 |
 | TASK-024 | [P1] 实现受限插件宿主与常用内置工具迁移 | 待审查 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/32 | 20261201-195047 |
 | TASK-025 | [P1] 建立 Windows 断网运行配置与本地模型降级 | 待审查 | HXFhappiness | https://github.com/IweirdoI/OmniAble/issues/33 | 20261201-195051 |
-| TASK-026 | [P1] 提供免安装的 Windows U 盘发行包 | 待审查 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/34 | 20261201-233853 |
+| TASK-026 | [P1] 提供免安装的 Windows U 盘发行包 | 待审查 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/34 | 20261203-105020 |
 | TASK-027 | [P1] 建立可被语音、键盘和读屏调用的桌面命令 | 待审查 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/35 | 20261201-195056 |
 | TASK-028 | [P1] 实现普通话离线语音操控与可打断反馈 | 待开始 |  | https://github.com/IweirdoI/mokoa-windows/issues/36 | 20261122-204455 |
 | TASK-029 | [P1] 录制一次操作并生成可编辑的参数化流程 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/37 | 20261201-195058 |
@@ -41,13 +41,13 @@
 | TASK-033 | [P2] 把 AI 代码解释与依赖图联动到源码 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/41 | 20261201-195114 |
 | TASK-034 | [P1] 划清流程和插件数据与长期记忆的保留边界 | 已完成 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/42 | 20261125-091133 |
 | TASK-035 | [P1] 验收断网桌面与无障碍端到端使用场景 | 进行中 | Linnea | https://github.com/IweirdoI/mokoa-windows/issues/43 | 20261129-220845 |
-| TASK-036 | [P2] 将录制和回放扩展到获准的 Windows 应用 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/44 | 20261203-011426 |
+| TASK-036 | [P2] 将录制和回放扩展到获准的 Windows 应用 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/44 | 20261203-105022 |
 | TASK-037 | [P2] 验证本地 MCP 工具能否复用插件权限 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/45 | 20261201-234229 |
 | TASK-038 | [P1] 优化 Windows recall 词面补召与 CPU 编码并发 | 已完成 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/47 | 20261124-024042 |
 | TASK-039 | [P2] 修复空白图片无说明时接入接口返回 500 | 已完成 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/49 | 20261125-085204 |
 | TASK-040 | [P1] 制定 AgentArts 参赛适配方案并登记设计文档 | 已完成 | Linnea | https://github.com/IweirdoI/mokoa-windows/issues/51 | 20261124-001937 |
 | TASK-041 | [P0] 提供内置订单核验练习资料 | 已完成 | Linnea | https://github.com/IweirdoI/OmniAble/issues/61 | 20261126-174329 |
-| TASK-042 | [P0] 通用任务入口、分步协作与授权代办 | 待审查 | HXFhappiness | https://github.com/IweirdoI/OmniAble/issues/62 | 20261201-233916 |
+| TASK-042 | [P0] 通用任务入口、分步协作与授权代办 | 已完成 | HXFhappiness | https://github.com/IweirdoI/OmniAble/issues/62 | 20261203-105027 |
 | TASK-043 | [P1] 工作样例：可读屏的字段核验与提交前差异核对 | 已完成 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/63 | 20261128-132406 |
 | TASK-044 | [P1] 设计并实现字幕纠错到业务确认 | 已完成 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/64 | 20261128-132417 |
 | TASK-045 | [P1] 实现可审核的对外文字与语音表达 | 已完成 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/65 | 20261128-132419 |
@@ -57,6 +57,6 @@
 | TASK-049 | [P2][设计] 团队岗位资料共享、版本与撤销访问 | 已完成 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/69 | 20261128-215542 |
 | TASK-050 | [P0] 手机端发起任务、确认与接管 | 待审查 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/70 | 20261201-195124 |
 | TASK-051 | [P1] 接入文创备货和缺货接管模拟工作台 | 已完成 | Linnea | https://github.com/IweirdoI/OmniAble/issues/93 | 20261202-124500 |
-| TASK-052 | [P2] 接入远程接待和现场接管模拟练习 | 待审查 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/94 | 20261203-000641 |
+| TASK-052 | [P2] 接入远程接待和现场接管模拟练习 | 已完成 | 123456s-ai | https://github.com/IweirdoI/OmniAble/issues/94 | 20261203-105030 |
 
 <!-- clerk:end tasks -->
