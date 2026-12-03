@@ -1,0 +1,13 @@
+{
+  "format": "mokoa.flow-template",
+  "version": 1,
+  "templateVersion": 1,
+  "formKey": "native-order",
+  "formVersionAtRecord": 1,
+  "scope": "windows_uia:native-order",
+  "steps": [
+    { "stepId": "s1", "kind": "field", "controlKey": "native-order.product", "slot": "productName", "preconditions": [] },
+    { "stepId": "s2", "kind": "field", "controlKey": "native-order.quantity", "slot": "quantity", "preconditions": [] },
+    { "stepId": "s3", "kind": "action", "actionId": "submit_form", "preconditions": [] }
+  ]
+}

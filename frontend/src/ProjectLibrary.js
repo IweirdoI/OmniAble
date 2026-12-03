@@ -9,11 +9,12 @@ import SubtitleCorrection from './subtitle-correction.js'
 import OutboundExpression from './outbound-expression.js'
 import StockPractice from './StockPractice.js'
 import RemoteReceptionPractice from './RemoteReceptionPractice.js'
+import NativeOrderBatchPractice from './NativeOrderBatchPractice.js'
 import { createOrderPractice, orderDraftName, orderPracticeId, orderSourceName } from './order-practice.js'
 import './project-library.css'
 
 export default {
-  components: { MemoryLifecycle, OrderVerification, SubtitleCorrection, OutboundExpression, StockPractice, RemoteReceptionPractice },
+  components: { MemoryLifecycle, OrderVerification, SubtitleCorrection, OutboundExpression, StockPractice, RemoteReceptionPractice, NativeOrderBatchPractice },
   props: { user: String, live: Boolean, visible: Boolean, busyChat: Boolean },
   emits: ['chat', 'workspace', 'ingest', 'memory', 'ask', 'forget'],
   setup(props, { emit }) {
@@ -22,6 +23,7 @@ export default {
     const error = ref(''), status = ref(''), busy = ref(false)
     const stockOpened = ref(false), showStock = ref(false)
     const showRemote = ref(false)
+    const showNativeBatch = ref(false)
     let loadedSnapshot
     const project = computed(() => projects.value.find(item => item.id === activeId.value))
     const folders = computed(() => [...new Set(project.value?.files.map(file => file.folder) || [])].sort())
@@ -47,6 +49,7 @@ export default {
     const selectProject = id => {
       showStock.value = false
       showRemote.value = false
+      showNativeBatch.value = false
       activeId.value = id; folder.value = ''; query.value = ''; view.value = 'files'; clearDetail()
     }
     const switchView = next => { view.value = next; query.value = ''; clearDetail() }
@@ -99,6 +102,7 @@ export default {
     const openForm = async data => {
       showStock.value = false
       showRemote.value = false
+      showNativeBatch.value = false
       error.value = ''; form.value = data
       await nextTick()
       document.getElementById('project-form-heading')?.focus({ preventScroll: false })
@@ -124,6 +128,7 @@ export default {
     const openStockPractice = async () => {
       form.value = null
       showRemote.value = false
+      showNativeBatch.value = false
       stockOpened.value = true
       showStock.value = true
       await nextTick()
@@ -137,6 +142,7 @@ export default {
     const openRemotePractice = async () => {
       form.value = null
       showStock.value = false
+      showNativeBatch.value = false
       showRemote.value = true
       await nextTick()
       document.getElementById('remote-practice-heading')?.focus()
@@ -145,6 +151,19 @@ export default {
       showRemote.value = false
       await nextTick()
       document.getElementById('open-remote-practice')?.focus()
+    }
+    const openNativeBatch = async () => {
+      form.value = null
+      showStock.value = false
+      showRemote.value = false
+      showNativeBatch.value = true
+      await nextTick()
+      document.getElementById('native-batch-heading')?.focus()
+    }
+    const closeNativeBatch = async () => {
+      showNativeBatch.value = false
+      await nextTick()
+      document.getElementById('open-native-batch')?.focus()
     }
     const upload = () => run(async () => {
       const current = project.value, input = form.value
@@ -238,6 +257,7 @@ export default {
       views: [['files', '文件'], ['wiki', '知识页'], ['memory', '记忆流转']], projectFileAccept, selectProject, switchView, selectFile, selectNote,
       openForm, makeProject, openOrderPractice, stockOpened, showStock, openStockPractice, closeStockPractice,
       showRemote, openRemotePractice, closeRemotePractice,
+      showNativeBatch, openNativeBatch, closeNativeBatch,
       upload, createNote, editNote, adoptLatest, persistNote, deleteFile, changeFolder, deleteNote, deleteProject,
       exportSelected, readBundle, confirmImport, ask, noteStatus, dateLabel }
   },
@@ -255,6 +275,7 @@ export default {
             <button type="button" :disabled="busy" @click="openOrderPractice('outbound-expression-heading')">审核后回复客户</button>
             <button id="open-stock-practice" type="button" :disabled="busy" @click="openStockPractice">备货与缺货接管</button>
             <button id="open-remote-practice" type="button" :disabled="busy" @click="openRemotePractice">远程展品询价</button>
+            <button id="open-native-batch" type="button" :disabled="busy" @click="openNativeBatch">Windows 原生批量录入</button>
           </div>
         </div>
         <div class="project-shortcuts">
@@ -267,7 +288,8 @@ export default {
         <header class="project-header">
           <div><h1 id="project-home-title" tabindex="-1">项目资料</h1><p>{{ project ? project.name : '把原始资料整理成可以回查来源的项目知识。' }}</p></div>
           <button v-if="showStock" type="button" class="project-button" @click="closeStockPractice">返回项目资料</button>
-          <button v-if="showRemote" type="button" class="project-button" @click="closeRemotePractice">返回项目资料</button>
+          <button v-else-if="showRemote" type="button" class="project-button" @click="closeRemotePractice">返回项目资料</button>
+          <button v-else-if="showNativeBatch" type="button" class="project-button" @click="closeNativeBatch">返回项目资料</button>
           <div class="project-actions" v-else-if="project">
             <button type="button" class="project-button" @click="openForm({kind:'share', fileIds:[]})" :disabled="busy || !project.files.length">共享文件</button>
             <button type="button" class="project-button primary" @click="switchView('files'); openForm({kind:'upload', folder:folder || '未分类', file:null})" :disabled="busy">＋ 添加文件</button>
@@ -276,7 +298,8 @@ export default {
         <p v-if="error" class="project-error" role="alert">{{ error }}</p><p v-if="status" class="project-status" role="status">{{ status }}</p>
         <div v-if="stockOpened" v-show="showStock"><StockPractice /></div>
         <RemoteReceptionPractice v-if="showRemote" :active="visible" />
-        <div v-show="!showStock && !showRemote">
+        <NativeOrderBatchPractice v-if="showNativeBatch" />
+        <div v-show="!showStock && !showRemote && !showNativeBatch">
         <section v-if="form" class="project-form" aria-labelledby="project-form-heading">
           <header><h2 id="project-form-heading" tabindex="-1">{{ {new:'新建项目',upload:'添加文件',version:'新增文件版本',move:'移动到目录',note:'编辑知识卡',share:'生成分享包',import:'导入项目'}[form.kind] }}</h2><button type="button" class="project-button" @click="form = null" :disabled="busy">取消</button></header>
           <form v-if="form.kind === 'new'" @submit.prevent="makeProject">
