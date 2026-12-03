@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Callable
 
 from src.common.config import load_default_config
+from src.common.data_paths import data_root
 from src.core.consolidator import MemoryConsolidator
 from src.core.layer_manager import LayerManager
 from src.core.orchestrator import MemoryOrchestrator
@@ -60,9 +61,17 @@ def _create_staging_store(
             f"当前值为 {backend!r}"
         )
 
-    configured_path = Path(
-        str(storage_config.get("staging_sqlite", "./data/ingestion_staging.db"))
-    ).expanduser()
+    # TASK-026：U 盘只读介质回退——暂存库路径可由环境变量或数据根覆盖到可写目录
+    configured = os.getenv("OS_AGENT_STAGING_DB")
+    if configured:
+        configured_path = Path(configured)
+    elif data_root() is not None:
+        configured_path = data_root() / "ingestion_staging.db"
+    else:
+        configured_path = Path(
+            str(storage_config.get("staging_sqlite", "./data/ingestion_staging.db"))
+        )
+    configured_path = configured_path.expanduser()
     db_path = (
         configured_path
         if configured_path.is_absolute()
@@ -118,6 +127,26 @@ def resolve_memory_backend(storage_config: dict, *, project_root: Path) -> str:
         "如需持久化请显式配置 milvus"
     )
     return "memory"
+
+
+def resolve_preference_storage_dir(preference_cfg: dict, *, project_root: Path) -> Path:
+    """偏好存储目录：环境变量 > 数据根 > YAML（相对项目根）。
+
+    TASK-026：只读介质上启动器把 OS_AGENT_DATA_ROOT 指向可写目录，
+    偏好版本索引必须随数据根落盘，不能写包内只读目录。
+    """
+    configured_dir = os.getenv("OS_AGENT_PREFERENCE_DIR")
+    if configured_dir:
+        storage = Path(configured_dir).expanduser()
+    elif data_root() is not None:
+        storage = data_root() / "preferences"
+    else:
+        storage = Path(
+            str(preference_cfg.get("storage_dir", "./data/preferences"))
+        ).expanduser()
+    if not storage.is_absolute():
+        storage = project_root / storage
+    return storage
 
 
 def create_orchestrator() -> MemoryOrchestrator:
@@ -219,10 +248,9 @@ def create_orchestrator() -> MemoryOrchestrator:
     # 复用上方为固化创建的同一客户端，避免重复初始化。
     preference_cfg = config.get("preference", {}) or {}
     pref_llm_cfg = preference_cfg.get("llm", {}) or {}
-    storage_dir = preference_cfg.get("storage_dir", "./data/preferences")
-    pref_storage = Path(str(storage_dir)).expanduser()
-    if not pref_storage.is_absolute():
-        pref_storage = project_root / pref_storage
+    # TASK-026：U 盘只读介质回退——偏好目录可由环境变量或数据根覆盖到可写目录
+    pref_storage = resolve_preference_storage_dir(
+        preference_cfg, project_root=project_root)
     preference = PreferenceMemoryStore(
         storage_dir=pref_storage,
         llm_client=pref_llm,

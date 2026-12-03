@@ -38,6 +38,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from src.common.data_paths import resolve_data_path
+
 if TYPE_CHECKING:
     from src.agent.run_store import RunStore
 
@@ -122,12 +124,11 @@ class TaskStore:
 
     def __init__(self, db_path: str | Path | None = None, *,
                  project_root: str | None = None) -> None:
-        if project_root:
-            resolved = str(Path(project_root) /
-                           (str(db_path) if db_path else DEFAULT_DB_PATH))
-        else:
-            resolved = str(db_path or os.getenv("OS_AGENT_SCHEDULER_DB") or DEFAULT_DB_PATH)
-        self.path = Path(resolved)
+        configured = db_path or os.getenv("OS_AGENT_SCHEDULER_DB")
+        resolved_path = Path(configured) if configured else resolve_data_path(DEFAULT_DB_PATH)
+        if project_root and not resolved_path.is_absolute():
+            resolved_path = Path(project_root) / resolved_path
+        self.path = resolved_path
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(str(self.path), check_same_thread=False)

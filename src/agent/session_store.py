@@ -58,6 +58,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from src.common.data_paths import resolve_data_path
+
 # 被遗忘消息的展示占位（同时保证原文不再进入模型 history）
 FORGOTTEN_PLACEHOLDER = "[该条消息已按遗忘指令删除]"
 
@@ -75,9 +77,8 @@ class SessionStore:
 
     def __init__(self, db_path: str | os.PathLike[str] | None = None, *,
                  project_root: str | os.PathLike[str] | None = None):
-        resolved = Path(
-            db_path or os.getenv("OS_AGENT_SESSIONS_DB") or DEFAULT_DB_PATH
-        )
+        configured = db_path or os.getenv("OS_AGENT_SESSIONS_DB")
+        resolved = Path(configured) if configured else resolve_data_path(DEFAULT_DB_PATH)
         if not resolved.is_absolute():
             base = Path(project_root) if project_root else Path.cwd()
             resolved = base / resolved

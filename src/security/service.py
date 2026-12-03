@@ -23,6 +23,7 @@ import secrets
 from typing import Any
 from pathlib import Path
 
+from src.common.data_paths import data_root
 from src.common.interfaces import SecurityService
 from src.common.models import SensitiveEntry
 from src.security.forget_parser import ForgetTargetParser, ForgetResolution
@@ -720,7 +721,15 @@ class SecurityAndForgetService(SecurityService):
     ) -> None:
         self._rules = rules or list(_RULES)
         self.user_id = user_id
-        self.index_path = index_path or os.path.join(os.getcwd(), "security_index.json")
+        if index_path:
+            self.index_path = index_path
+        else:
+            # TASK-026：只读介质回退——脱敏索引随数据根落盘
+            root_dir = data_root()
+            self.index_path = (
+                str(root_dir / "security_index.json") if root_dir is not None
+                else os.path.join(os.getcwd(), "security_index.json")
+            )
         # 语义层为可选增强；None 时 filter_sensitive 仅走正则
         self.semantic_detector = semantic_detector
         # 普通记忆/偏好的 NL 目标解析器（P0 修复，见 forget_parser.py）
