@@ -43,12 +43,12 @@ python scripts/windows_recall_retest.py --workspace <checkout> --vectors <fixtur
 
 | 指标 | 基线 `0bff3d5` | 优化分支 |
 | --- | ---: | ---: |
-| **完整 recall P95（scale_user）** | **655.82 ms（FAIL）** | **317.44 ms（PASS）** |
-| 完整 recall P50 | 612.46 ms | 290.78 ms |
+| **完整 recall P95（scale_user）** | **655.82 ms（FAIL）** | **312.08 ms（PASS）** |
+| 完整 recall P50 | 612.46 ms | 277.56 ms |
 | Recall@5 / Hit@1 | 0.9 / 0.9 | 0.9 / 0.9 |
-| 4 并发 × 5 轮 P95 | 3050.27 ms | 2035.22 ms |
-| 4 并发吞吐 / 失败率 | 1.37 req/s / 0 | 2.08 req/s / 0 |
-| 聊天 | 503 缺测 | 503 缺测 |
+| 4 并发 × 5 轮 P95 | 3050.27 ms | 2251.23 ms |
+| 4 并发吞吐 / 失败率 | 1.37 req/s / 0 | 2.17 req/s / 0 |
+| 聊天（/agent/chat） | 503 缺测 | **200，6629 ms** |
 
 原始报告：`official-scale-baseline.json/.md`、`official-scale-optimized.json/.md`。
 并发的 P95、吞吐与失败率按约定单列，不参与 500 ms 判定。
@@ -82,12 +82,14 @@ embedding cache 为对照，不是目标配置（默认容量 1024）。
 
 ### 4. 聊天项
 
-本机没有可用的聊天模型服务：未运行 LM Studio/Ollama，`.env` 的
-`SILICONFLOW_API_KEY` 仍是 `.env.example` 占位符，`/agent/chat` 返回
-503（模型服务未就绪），本文件按缺测记录，不记为通过。
-后续有本地模型时，用 `AGENT_BASE_URL` / `AGENT_MODEL` 指向回环服务后直接
-测 `/agent/chat`；若团队采用 SiliconFlow，由有权限成员在测试机配置密钥，
-云端耗时单独记录。
+本机没有可用的本地 LM Studio/Ollama。使用团队提供的 SiliconFlow 测试密钥
+（运行时经环境变量注入，未写入仓库或报告），按队长口径用
+`AGENT_BASE_URL=https://api.siliconflow.cn/v1`、
+`AGENT_MODEL=Pro/deepseek-ai/DeepSeek-V3.2` 直接测 `/agent/chat`：
+
+- HTTP 200，端到端 **6629 ms**（单次固定问句；含热态 recall 与云端模型耗时）
+- 该值单列记录，不参与召回 500 ms 判定
+- 若改用本地模型，可用 `AGENT_BASE_URL` / `AGENT_MODEL` 指向回环服务复测
 
 ## 优化内容（纯性能，语义等价）
 
@@ -106,8 +108,9 @@ embedding cache 为对照，不是目标配置（默认容量 1024）。
 
 ## 结论与遗留
 
-- 正式规模查询的串行完整 recall P95 由 655.82 ms 降至 **317.44 ms**，
+- 正式规模查询的串行完整 recall P95 由 655.82 ms 降至 **312.08 ms**，
   达到 ≤500 ms 判定口径。
 - 混合查询对照 372.45 → 315.71 ms；预热 352.9 / 308.5 ms、首条
   638.0 / 576.5 ms 按队长要求分别标注，不与正式判定混用。
-- 聊天耗时仍缺测，需本地模型服务或获准的 SiliconFlow 密钥。
+- 聊天段已补测：SiliconFlow DeepSeek-V3.2，`/agent/chat` 200，
+  端到端 6629 ms；云端耗时单列，不参与召回判定。
