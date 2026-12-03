@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
+import os
 from datetime import datetime
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from src.knowledge.memory_service.config import (
@@ -19,6 +22,7 @@ from src.knowledge.memory_service.config import (
 # 显式报错不静默截断。上限需 ≤ Milvus query 单次窗口（默认 16384），
 # 保证分页阶段一的键投影单次可完成。
 MAX_BROWSE_TOTAL = 10_000
+logger = logging.getLogger(__name__)
 
 
 class MemoryBackendUnavailable(Exception):
@@ -92,6 +96,11 @@ metadata 的特殊性：注意列表中包含 metadata（JSON类型）。
         self.collection = collection
         self.vector_dim = vector_dim
         self.client = client
+        local_database = "://" not in uri and Path(uri).suffix.lower() == ".db"
+        default_flush_every = "64" if local_database else "0"
+        self._flush_every = int(os.getenv("OS_AGENT_MILVUS_FLUSH_EVERY", default_flush_every))
+        self._flush_lock = Lock()
+        self._pending_writes = 0
         # 连接延迟到首次实际操作时进行，避免 Milvus 不可达时整个服务起不来（#4）。
         # 注入 transport 时立即校验集合。
         if client is not None:
@@ -137,7 +146,23 @@ metadata 的特殊性：注意列表中包含 metadata（JSON类型）。
         self._ensure_connected()
         row = self._build_row(memory_id, content, embedding, metadata)
         self.client.insert(collection_name=self.collection, data=[row])
+        self._after_write()
         return True
+
+    def _after_write(self) -> None:
+        """Seal local growing segments periodically after successful upserts and inserts."""
+        if self._flush_every <= 0:
+            return
+        with self._flush_lock:
+            self._pending_writes += 1
+            if self._pending_writes < self._flush_every:
+                return
+            self._pending_writes = 0
+            try:
+                self.client.flush(collection_name=self.collection)
+            except Exception:
+                # A flush failure does not change the completed write. Retry at the next threshold.
+                logger.warning("Milvus periodic flush failed", exc_info=True)
 
     def search(
         self,
@@ -317,6 +342,7 @@ metadata 的特殊性：注意列表中包含 metadata（JSON类型）。
             updated["embedding"] = new_embedding
 
         self.client.upsert(collection_name=self.collection, data=[updated])
+        self._after_write()
         return True
 
     '''两个delete里，以及其他里面的collection是指明某张表'''

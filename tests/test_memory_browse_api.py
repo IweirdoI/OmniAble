@@ -241,6 +241,24 @@ def test_browse_forget_superseded_preference_preserves_current_index(tmp_path, m
     assert [item.version for item in persisted.versions] == [2]
 
 
+def test_hybrid_recall_after_forget_reads_current_backend_records() -> None:
+    user_id = "recall_after_forget"
+    _insert("recall-remove", user_id=user_id, content="莫兰迪蓝围巾展品配送说明")
+    _insert("recall-keep", user_id=user_id, content="莫兰迪蓝围巾展品包装说明")
+    query = {"user_id": user_id, "query": "莫兰迪蓝围巾展品", "retrieval_mode": "hybrid", "top_k": 10}
+
+    before = client.post("/recall", json=query)
+    assert before.status_code == 200
+    assert "recall-remove" in {item["id"] for item in before.json()["items"]}
+
+    response = client.post("/forget", json={"user_id": user_id, "instruction": "忘掉记忆 recall-remove"})
+    assert response.status_code == 200
+    assert response.json()["deleted_ids"] == ["recall-remove"]
+    after = client.post("/recall", json=query)
+    assert after.status_code == 200
+    assert {item["id"] for item in after.json()["items"]} == {"recall-keep"}
+
+
 def test_browse_offset_beyond_total_returns_empty_page() -> None:
     """offset 超出总数：空页 + total 保留（UI 据此判断翻到底）。"""
     _insert("edge-1", user_id="edge_user")

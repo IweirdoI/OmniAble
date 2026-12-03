@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from typing import Iterable
 
@@ -593,6 +594,11 @@ def merge_items(*groups: Iterable[MemoryItem]) -> list[MemoryItem]:
     return merged
 
 
+# TASK-007：词面补召命中上限——按重叠分排序后只并入前 N 条，避免数百条
+# 候选拖慢合并与重排（固定语料复测 Recall@5 不降，见验收证据）。
+LEXICAL_HIT_LIMIT = int(os.environ.get("OS_AGENT_LEXICAL_HIT_LIMIT", "40"))
+
+
 def lexical_hits(query: str, pool: Iterable[MemoryItem]) -> list[MemoryItem]:
     # 查询侧预编译一次，对 pool 内每条只做正文匹配（TASK-038）
     prepared = prepare_query_overlap(query)
@@ -602,7 +608,8 @@ def lexical_hits(query: str, pool: Iterable[MemoryItem]) -> list[MemoryItem]:
         if overlap > 0:
             scored.append((overlap, item))
     scored.sort(key=lambda pair: pair[0], reverse=True)
-    return [item for _, item in scored]
+    limit = max(LEXICAL_HIT_LIMIT, 0)
+    return [item for _, item in scored[:limit]]
 
 
 def rerank_and_filter(
