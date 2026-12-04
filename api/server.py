@@ -114,9 +114,11 @@ app = FastAPI(title="OmniAble API", version="0.3.0")
 app.include_router(create_agentarts_router(agentarts_runtime))
 
 from api.workspace import router as workspace_router
+from api.voice import router as voice_router
 from src.agent.workspace import WorkspaceError
 
 app.include_router(workspace_router)
+app.include_router(voice_router)
 
 
 @app.exception_handler(WorkspaceError)

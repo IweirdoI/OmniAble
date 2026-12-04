@@ -212,10 +212,22 @@ def _embedding_status() -> tuple[str, str, dict[str, Any]]:
 
 
 def _voice_status() -> tuple[str, str]:
-    """语音：离线 ASR/TTS 属 TASK-028；当前仅有可用性占位。"""
+    """语音：Windows SAPI 本地引擎；仍以真机麦克风/中文语音验证为准。"""
+    from src.voice.windows_sapi import SapiEngine
+
+    capabilities = SapiEngine().capabilities()
+    if not capabilities.get("available"):
+        return "unavailable", "离线语音不可用：" + str(capabilities.get("reason") or "未知原因")
+    try:
+        voices = SapiEngine().voices()
+    except Exception:
+        return "unavailable", "离线语音不可用：无法读取 Windows SAPI 语音。"
+    if not any(str(item.get("culture", "")).lower().startswith("zh-cn") and item.get("enabled", True)
+               for item in voices):
+        return "unavailable", "离线语音不可用：未安装可用的中文 SAPI 语音。"
     if offline_mode():
-        return "unavailable", "离线语音（TASK-028 未交付）；断网档下云端语音停用"
-    return "unavailable", "语音操控（TASK-028 未交付）"
+        return "degraded", "Windows SAPI 离线引擎已接入；断网下仅本机模型，麦克风与中文语音待真机验证"
+    return "degraded", "Windows SAPI 离线引擎已接入；云端语音未启用，真机音频设备待验证"
 
 
 def capability_report() -> dict[str, Any]:
