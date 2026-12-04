@@ -20,12 +20,16 @@ from pathlib import Path
 
 
 def _install_restrictions(plugin_dir: Path) -> None:
-    root = plugin_dir.resolve()
+    # AppContainer 令牌可能无权解析插件目录的父目录，Path.resolve() 会
+    # 保留 ".."，使 is_relative_to 的字符串前缀判断误判为目录内。这里用
+    # abspath+normpath 做纯字符串归一化（不访问父目录）；真正的越界读取
+    # 仍由 AppContainer 内核拒绝，两层都不放行。
+    root = Path(os.path.abspath(str(plugin_dir)))
     real_open = builtins.open
 
     def guarded_open(file, mode="r", *args, **kwargs):
         try:
-            target = Path(file).resolve()
+            target = Path(os.path.abspath(os.fspath(file)))
         except (TypeError, ValueError, OSError):
             raise PermissionError(f"插件仅可访问自身目录内的文件：{file!r}")
         if not target.is_relative_to(root):
@@ -69,6 +73,10 @@ _SAFE_BUILTINS = {
     "hasattr": hasattr, "getattr": getattr, "any": any, "all": all,
     "ValueError": ValueError, "TypeError": TypeError, "KeyError": KeyError,
     "RuntimeError": RuntimeError,
+    # 宿主 rename/注入的受限拒绝以 raise PermissionError 表达（import 节点
+    # 改写为不可执行语句）——命名空间必须含有该异常类，否则运行时退化为
+    # NameError（TASK-024 实测发现：拦截生效但错误类型/信息误导）。
+    "PermissionError": PermissionError,
 }
 
 

@@ -3,7 +3,9 @@
 状态：TASK-023 / Issue #31 的格式与验包契约。本文和 `src/plugin_package` 只定义
 **离线包、签名、信任和校验**。桌面宿主提供已签名包的安装、启用状态和审计。
 `GET /agent/plugins` 的 `executable` 表示当前宿主是否已注册可执行动作。
-桌面宿主在 TASK-024 的文件、网络和子进程隔离通过验收前保持插件代码执行关闭。
+Windows 桌面宿主仅在 AppContainer + Job Object 宿主级隔离可用时开放插件执行；
+Linux/未提供宿主级隔离的宿主保持关闭，不做 AST 降级执行。隔离实现与实测证据见
+[`scripts/task024_isolation_probe.py`](../scripts/task024_isolation_probe.py)。
 显式授权的只读本地 MCP 开发验证与适用边界见 [TASK-037](LOCAL_MCP.md)。
 
 ## 包布局
@@ -129,6 +131,24 @@ desktop.uia clipboard.read clipboard.write memory.read memory.write
 
 **任何阶段都不 import、exec、eval 或把 payload 解压到可执行目录。** payload 只是待宿主导入的数据；
 宿主的权限、沙箱和插件执行不在验包器范围内。
+
+## Windows 宿主级隔离（TASK-024）
+
+插件代码执行走 `src/agent/windows_sandbox.py`：
+
+- **令牌**：`CreateAppContainerProfile` + `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES`
+  把 `CreateProcess` 的工作进程绑定到 AppContainer；不授予 `internetClient`
+  能力，socket 连接在宿主层失败。
+- **文件**：只读授予独立复制的 Python 运行时（`data/plugin_runtime`）与插件目录；
+  越界读取、写入被内核拒绝。
+- **子进程**：Job Object `ACTIVE_PROCESS=1`，插件创建的任何子进程失败。
+- **生命周期/界面**：`KILL_ON_CLOSE` + UI 限制掩码（剪贴板/系统参数/退窗等）；
+  超时/崩溃只终止插件工作进程。
+- **不降级**：Windows 上隔离建立失败时拒绝执行，不回退到 AST/猴子补丁；
+  非 Windows 宿主保持插件执行关闭。
+
+实测探针：`.venv/Scripts/python.exe scripts/task024_isolation_probe.py`，输出
+`host_level` 矩阵与 Job 内核回读 `limit_flags=0x2008 / active_limit=1 / ui=0xbe`。
 
 ## 错误码
 

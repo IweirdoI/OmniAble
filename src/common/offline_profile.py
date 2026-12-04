@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import socket
+import sys
 import threading
 import time
 from importlib.util import find_spec
@@ -218,12 +219,39 @@ def _voice_status() -> tuple[str, str]:
     return "unavailable", "语音操控（TASK-028 未交付）"
 
 
-def capability_report() -> dict[str, Any]:
+def _plugin_status(plugins: list[dict[str, Any]] | None = None) -> tuple[str, str]:
+    """插件执行状态：由宿主级隔离与已安装/可执行插件推导（TASK-024/025）。"""
+    if sys.platform != "win32":
+        return "unavailable", "插件执行仅在提供宿主级隔离的 Windows 宿主开放"
+    try:
+        from src.agent.windows_sandbox import is_supported
+        supported = is_supported()
+    except Exception:  # noqa: BLE001 —— 导入/探测失败按不可用处理
+        supported = False
+    if not supported:
+        return "unavailable", "AppContainer 隔离不可用，插件执行关闭"
+    if plugins is None:
+        return "available", "AppContainer 隔离可用；插件执行按安装/启用状态开放"
+    enabled = [item for item in plugins if item.get("enabled")]
+    executable = [item for item in enabled if item.get("executable")]
+    if not plugins:
+        return "available", "AppContainer 隔离可用；尚未安装插件"
+    if executable:
+        return "available", (f"AppContainer 隔离可用；已安装 {len(plugins)} 个，"
+                             f"可执行 {len(executable)} 个")
+    return "degraded", (f"已安装 {len(plugins)} 个，但当前无可执行插件"
+                        "（未启用或隔离未生效）")
+
+
+def capability_report(plugins: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """全量能力清单：由配置与组件状态推导。
 
     结构（每项）：{"status": available|degraded|unavailable,
                   "detail": 当前行为说明, "requirement": 硬件/磁盘需求（可选）,
                   "profile": basic|local_model}
+
+    plugins：可选的已安装插件状态（`/agent/plugins` 同源）；传入后按实际
+    安装/启用/可执行数量生成插件能力，避免 TASK-024 合入后仍写死“未交付”。
     """
     llm_ok, llm_detail = _llm_ready()
     embed_status, embed_detail, embed_req = _embedding_status()
@@ -266,10 +294,7 @@ def capability_report() -> dict[str, Any]:
                 "detail": "离线模式停用" if offline_mode()
                           else "web_fetch 可用（受 SSRF 防护约束）",
             },
-            "plugins": {
-                "status": "unavailable",
-                "detail": "插件宿主（TASK-024 未交付）；内置基础工具可按配置使用",
-            },
+            "plugins": dict(zip(("status", "detail"), _plugin_status(plugins))),
             "telemetry": {
                 "status": "unavailable",
                 "detail": "本产品当前无遥测上传；该条目为断网清单完整性占位",

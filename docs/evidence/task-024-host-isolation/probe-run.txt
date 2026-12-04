@@ -1,0 +1,92 @@
+install_scan: {'refused': True, 'detail': '宿主侧强制：payload 含禁用 API——main.py:4 import socket；main.py:11 import subprocess'}
+echo_probe: True probe-alive
+file_probe: False 越界读取被拒绝：../outside_secret.txt
+disabled_probe: False 插件未安装或已停用。
+rewrite_probe: {'net_import_rewritten': True, 'lines': ["raise PermissionError('插件 import socket 被宿主拒绝（未授权能力）。')", "raise PermissionError('插件 import subprocess 被宿主拒绝（未授权能力）。')"], 'socket_import_executable': False}
+kernel_readback: {'limit_flags': '0x2000', 'ui': '0xbe', 'kill_on_close_set': True}
+host_level: {"process_rc": 0, "baseline_alive": true, "file": "DENIED:PermissionError", "network": "DENIED:PermissionError", "child": "DENIED:OSError", "write": "DENIED:PermissionError", "stderr": "", "kernel_readback": {"limit_flags": "0x2008", "active_limit": 1, "ui": "0xbe", "kill_on_close": true, "active_process_blocked": true}}
+plugin_isolation: {"identities_distinct": true, "alpha": {"own": "ALPHA", "other": "DENIED:PermissionError"}, "beta": {"own": "BETA", "other": "DENIED:PermissionError"}, "multi_v1": {"own": "VERSION-ONE", "other": "DENIED:PermissionError"}, "multi_v2": {"own": "VERSION-TWO", "other": "DENIED:PermissionError"}, "two_plugins_isolated": true, "two_versions_isolated": true}
+
+evidence: C:\Users\HXF\AppData\Local\Temp\task024-probe-lcov4_sp\task024-isolation-evidence.json
+{
+  "generated_at": "2026-12-04T18:47:13",
+  "host": "windows",
+  "python": "3.12.10",
+  "install_scan": {
+    "refused": true,
+    "detail": "宿主侧强制：payload 含禁用 API——main.py:4 import socket；main.py:11 import subprocess"
+  },
+  "install_clean": {
+    "ok": true,
+    "plugin_id": "com.example.hostfixture"
+  },
+  "echo_probe": {
+    "ok": true,
+    "content": "probe-alive"
+  },
+  "file_probe": {
+    "ok": false,
+    "content": "越界读取被拒绝：../outside_secret.txt",
+    "blocked": true
+  },
+  "disabled_probe": {
+    "ok": false,
+    "detail": "插件未安装或已停用。",
+    "blocked": true
+  },
+  "rewrite_probe": {
+    "net_import_rewritten": true,
+    "lines": [
+      "raise PermissionError('插件 import socket 被宿主拒绝（未授权能力）。')",
+      "raise PermissionError('插件 import subprocess 被宿主拒绝（未授权能力）。')"
+    ],
+    "socket_import_executable": false
+  },
+  "runtime_net_probe": {
+    "ok": false,
+    "error": "插件 import socket 被宿主拒绝（未授权能力）。",
+    "permission_denied": true
+  },
+  "kernel_readback": {
+    "limit_flags": "0x2000",
+    "ui": "0xbe",
+    "kill_on_close_set": true
+  },
+  "host_level": {
+    "process_rc": 0,
+    "baseline_alive": true,
+    "file": "DENIED:PermissionError",
+    "network": "DENIED:PermissionError",
+    "child": "DENIED:OSError",
+    "write": "DENIED:PermissionError",
+    "stderr": "",
+    "kernel_readback": {
+      "limit_flags": "0x2008",
+      "active_limit": 1,
+      "ui": "0xbe",
+      "kill_on_close": true,
+      "active_process_blocked": true
+    }
+  },
+  "plugin_isolation": {
+    "identities_distinct": true,
+    "alpha": {
+      "own": "ALPHA",
+      "other": "DENIED:PermissionError"
+    },
+    "beta": {
+      "own": "BETA",
+      "other": "DENIED:PermissionError"
+    },
+    "multi_v1": {
+      "own": "VERSION-ONE",
+      "other": "DENIED:PermissionError"
+    },
+    "multi_v2": {
+      "own": "VERSION-TWO",
+      "other": "DENIED:PermissionError"
+    },
+    "two_plugins_isolated": true,
+    "two_versions_isolated": true
+  }
+}

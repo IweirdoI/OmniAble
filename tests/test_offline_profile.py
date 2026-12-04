@@ -142,6 +142,28 @@ def test_capabilities_endpoint(monkeypatch) -> None:
             "plugins", "telemetry", "update_check", "actions"} == set(data["capabilities"])
 
 
+def test_plugin_capability_tracks_isolation_and_installed_state(monkeypatch) -> None:
+    """TASK-024 合入后插件能力不得继续写死“未交付”。"""
+    import src.agent.windows_sandbox as sandbox
+
+    monkeypatch.setattr(of.sys, "platform", "win32")
+    monkeypatch.setattr(sandbox, "is_supported", lambda: True)
+    status, detail = of._plugin_status([])
+    assert status == "available" and "尚未安装" in detail
+    status, detail = of._plugin_status([
+        {"enabled": True, "executable": True},
+        {"enabled": True, "executable": False},
+        {"enabled": False, "executable": False},
+    ])
+    assert status == "available" and "可执行 1 个" in detail
+    status, detail = of._plugin_status([{"enabled": True, "executable": False}])
+    assert status == "degraded" and "无可执行插件" in detail
+    monkeypatch.setattr(sandbox, "is_supported", lambda: False)
+    assert of._plugin_status([])[0] == "unavailable"
+    monkeypatch.setattr(of.sys, "platform", "linux")
+    assert of._plugin_status([])[0] == "unavailable"
+
+
 def test_deterministic_actions_work_offline(monkeypatch, tmp_path) -> None:
     """断网 + 无密钥：确定性动作经动作目录照常可用（验收场景）。"""
     monkeypatch.setenv("OS_AGENT_OFFLINE_MODE", "1")
