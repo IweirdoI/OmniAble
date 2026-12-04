@@ -310,11 +310,21 @@ createApp({
         card.status = result.decision === 'approve' ? 'approved' : 'denied'
         card.token = ''
         tell(result.decision === 'approve' ? '已批准本次文件变更' : '已拒绝本次文件变更')
+        await restoreFocusAfterConfirmation()
       } catch (error) {
         if (card.status !== 'sending') return
         card.status = 'failed'
         card.token = ''
         tell(error.message || '确认决定提交失败')
+        await restoreFocusAfterConfirmation()
+      }
+    }
+    // 卡片按钮在提交后隐藏，浏览器会把焦点落到 body；把键盘/读屏用户
+    // 送回对话输入框，而不是丢失焦点（TASK-027 复审第 11 步）。
+    const restoreFocusAfterConfirmation = async () => {
+      await nextTick()
+      if (!document.body.contains(document.activeElement) || document.activeElement === document.body) {
+        document.querySelector('[data-testid=chat-input]')?.focus({ preventScroll: true })
       }
     }
 

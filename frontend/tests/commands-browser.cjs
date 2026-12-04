@@ -162,6 +162,11 @@ const waitAnnouncement = (page, pattern) => page.waitForFunction(
     await page.waitForFunction(() =>
       document.querySelector('.confirmation-card')?.textContent.includes('已拒绝'))
     assert.match(await page.locator('.confirmation-card').innerText(), /已拒绝/)
+    await page.waitForFunction(() => {
+      const active = document.activeElement
+      return active?.id === 'chat-input' || active?.getAttribute('data-testid') === 'chat-input'
+    }, null, { timeout: 5000 })
+    check('Esc denial restores focus to the chat input (not body)')
     await page.evaluate(() => { window.fetch = window.__origFetch })
     await page.unroute('**/api/agent/confirmations/**')
 
