@@ -5,6 +5,7 @@ import WorkspacePanel from './WorkspacePanel.js'
 import ProjectLibrary from './ProjectLibrary.js'
 import TaskWorkspace from './TaskWorkspace.js'
 import RemoteReceptionPractice from './RemoteReceptionPractice.js'
+import VoicePanel from './VoicePanel.js'
 import { fileLink } from './workspace.js'
 import { authHeaders, requestApi } from './ingestion.js'
 import { marked } from 'marked'
@@ -75,7 +76,7 @@ const greeting = () => ({ ...greetingMessage })
 const EMPTY_FORGET = '尚未执行遗忘操作。'
 
 createApp({
-  components: { IngestionPanel, WorkspacePanel, ProjectLibrary, TaskWorkspace, RemoteReceptionPractice },
+  components: { IngestionPanel, WorkspacePanel, ProjectLibrary, TaskWorkspace, RemoteReceptionPractice, VoicePanel },
   setup() {
     const compactViewport = window.matchMedia('(max-width: 900px)')
     const user = ref('demo_user')
@@ -135,6 +136,56 @@ createApp({
       surface.value = 'chat'
       menuOpen.value = false
       await focusChat()
+    }
+
+    // TASK-028：语音面板只通过已注册命令/动作落地；文字与键盘始终是等价通路。
+    const voiceOpen = ref(false)
+    const openVoice = () => {
+      voiceOpen.value = true
+    }
+    const onVoiceCommand = async (command) => {
+      if (command === 'open_tasks') await openTasks()
+      else if (command === 'open_project') await openProject()
+      else if (command === 'open_palette') await openPalette()
+      voiceOpen.value = false
+    }
+    const onVoiceDictation = async (value) => {
+      draft.value = value
+      if (surface.value !== 'chat') await openChat()
+      voiceOpen.value = false
+      tell('语音转写已放进对话输入框，可先编辑再发送。')
+    }
+    const onVoiceStopExecution = () => {
+      if (sending.value) {
+        stopMessage()
+        tell('已请求停止当前执行；已发生的外部动作仍需按回执核对。')
+      } else {
+        tell('当前没有正在执行的对话；若在任务详情中，请使用暂停/停止步骤。')
+      }
+    }
+    const onVoiceConfirm = async () => {
+      const detail = taskBoard.currentDetail()
+      if (detail) {
+        const step = (detail.steps || []).find(item =>
+          item.external && !item.confirmed_at && ['pending', 'blocked'].includes(item.status))
+        if (step) {
+          await confirmTaskStep(step.step_id)
+          return { ok: true, step: step.step_id }
+        }
+      }
+      if (Array.isArray(messages.value)) {
+        for (const message of messages.value) {
+          const card = (message.confirmations || []).find(item => item.status === 'pending')
+          if (card) {
+            await decideConfirmation(card, 'approve')
+            return { ok: true, confirmation: card.id }
+          }
+        }
+      }
+      return { ok: false, error: '没有待确认的外发或文件变更。' }
+    }
+    const onVoiceReview = () => {
+      tell('请打开对应任务详情，使用“我已核对”处理结果未知的步骤。')
     }
     const openMenu = async () => {
       menuOpen.value = true
@@ -1290,6 +1341,7 @@ createApp({
       { id: 'panel.memory', name: '打开记忆面板', aliases: ['记忆面板'], help: '总览、偏好、召回与遗忘', run: () => openDock('memory') },
       { id: 'panel.plugins', name: '打开插件', aliases: ['插件'], help: '查看已启用插件', run: () => openDock('plugins') },
       { id: 'panel.robot', name: '打开机械臂面板', aliases: ['机械臂', '设备'], help: '观察模拟现场和练习设备控制', run: () => openDock('robot') },
+      { id: 'panel.voice', name: '打开语音操控', aliases: ['语音', '听写', '麦克风'], help: '离线听写、命令和可打断播报；保留文字通路', run: () => openVoice() },
       { id: 'chat.focus', name: '回到对话输入框', aliases: ['输入框', '回到对话'], help: '切回对话界面并聚焦输入框', run: () => openChat() },
       { id: 'task.panel', name: '打开任务面板', aliases: ['任务', '我的任务'], help: '查看任务列表与执行进度', run: () => openTaskPanel() },
       { id: 'task.new', name: '新建任务', aliases: ['创建任务', '委托任务'], help: '在任务面板聚焦目标输入框', enabled: () => live.value, run: async () => { await openTaskPanel(); await nextTick(); document.getElementById('task-goal')?.focus({ preventScroll: true }) } },
@@ -1441,6 +1493,8 @@ createApp({
       loadTasks, loadMoreTasks, openTaskPanel, createTask, openTask, backToTaskList,
       runTaskStep, confirmTaskStep, reviewTaskStep, suspendTask, resumeTask, runAllTask, hasRunnableSteps,
       takeoverTask, saveTaskDraft, taskStatusLabel,
+      voiceOpen, openVoice, onVoiceCommand, onVoiceDictation, onVoiceStopExecution,
+      onVoiceConfirm, onVoiceReview,
     }
   },
   template: `
@@ -1455,7 +1509,7 @@ createApp({
           </span>
           <span class="brand-copy"><b class="brand-name"><span>Omni</span><span class="brand-able">Able</span></b><small>记忆工作台</small></span>
         </button>
-        <nav class="surface-nav" aria-label="主导航"><button type="button" data-testid="open-tasks" :aria-current="surface === 'tasks' ? 'page' : null" @click="openTasks">任务</button><button type="button" :aria-current="surface === 'project' ? 'page' : null" @click="openProject">项目资料</button><button type="button" :aria-current="surface === 'chat' ? 'page' : null" @click="openChat">对话</button></nav>
+        <nav class="surface-nav" aria-label="主导航"><button type="button" data-testid="open-tasks" :aria-current="surface === 'tasks' ? 'page' : null" @click="openTasks">任务</button><button type="button" :aria-current="surface === 'project' ? 'page' : null" @click="openProject">项目资料</button><button type="button" :aria-current="surface === 'chat' ? 'page' : null" @click="openChat">对话</button><button type="button" data-testid="voice-open" @click="openVoice">语音</button></nav>
         <span class="mobile-status" role="status"><i :class="{ live }"></i>{{ statusText }}</span>
         <span class="sr-only" data-testid="active-user">{{ user }}</span>
         <button ref="menuButton" class="mobile-menu-button" type="button" @click="menuOpen ? closeMenu() : openMenu()" :aria-expanded="menuOpen" aria-controls="workspace-menu" :aria-label="menuOpen ? '关闭菜单' : '打开菜单'">{{ menuOpen ? '关闭' : '菜单' }}</button>
@@ -1471,6 +1525,7 @@ createApp({
             <button class="connection-button" data-testid="connection-button" :class="{ live }" :disabled="sending || syncing || ingesting" @click="connect()"><i aria-hidden="true"></i>{{ statusText }}</button>
           </div>
           <div class="mobile-menu-actions"><button type="button" data-testid="mobile-open-tasks" @click="openTasks"><span><b>交代任务</b><small>计划、确认与接管</small></span></button>
+            <button type="button" data-testid="mobile-open-voice" @click="openVoice"><span><b>语音</b><small>离线听写与命令</small></span></button>
             <button type="button" @click="openChat"><span><b>返回对话</b><small>与助手交流</small></span></button>
             <button type="button" @click="openProject"><span><b>项目资料</b><small>文件、知识页与记忆流转</small></span></button>
             <button type="button" @click="openDock('workspace', $event.currentTarget)"><span class="menu-icon" aria-hidden="true">▤</span><span><b>工作区</b><small>文件、变更与网页</small></span></button>
@@ -1485,6 +1540,10 @@ createApp({
         </div>
         <div class="menu-backdrop" v-if="menuOpen" @click="closeMenu" aria-hidden="true"></div>
       </header>
+
+      <VoicePanel v-if="voiceOpen" :live="live" :on-confirm="onVoiceConfirm"
+        @close="voiceOpen = false" @command="onVoiceCommand" @dictation="onVoiceDictation"
+        @stop-execution="onVoiceStopExecution" @review="onVoiceReview" />
 
       <nav class="activity-rail" aria-label="辅助面板快捷入口">
         <button v-for="tab in dockTabs" :key="tab.id" type="button" :data-testid="'activity-' + tab.id"
