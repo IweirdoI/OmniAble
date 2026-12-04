@@ -480,7 +480,11 @@ def agent_capabilities() -> dict[str, Any]:
     非回环出站类目显示停用。前端据此渲染功能可用性面板。
     """
     from src.common.offline_profile import capability_report
-    return capability_report()
+    try:
+        plugins = plugin_host.list_installed()
+    except Exception:  # noqa: BLE001 —— 插件库暂不可用时仍返回其余能力
+        plugins = None
+    return capability_report(plugins)
 
 
 # ---------------------------------------------------------------------------
