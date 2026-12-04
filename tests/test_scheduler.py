@@ -503,3 +503,150 @@ def test_unattended_runner_blocks_access_and_omits_output(store, monkeypatch) ->
     assert outcome == "executed" and run_id
     assert detail is None
     assert calls == ["calculate"]
+
+
+# ---------------------------------------------------------------------------
+# 复核三项：授权撤销 / 插件版本复查 / 待确认入口
+# ---------------------------------------------------------------------------
+
+def test_revocation_blocks_default_action_and_pauses_tasks(store, monkeypatch) -> None:
+    """撤销授权后：触发立即拒绝，并暂停使用该动作的任务。"""
+    from src.agent import scheduler
+
+    monkeypatch.setenv("AGENT_ENABLE_TOOLS", "1")
+    task = store.create_task("u_a", "calculate", {"expression": "1+1"},
+                             schedule_kind="interval",
+                             schedule={"every_seconds": 60})
+    assert store.is_authorized("u_a", "calculate") is True
+    result = store.set_authorization("u_a", "calculate", False)
+    assert result["paused_tasks"] == 1
+    assert store.get_task("u_a", task["id"])["enabled"] is False
+    assert store.is_authorized("u_a", "calculate") is False
+    outcome, run_id, detail = scheduler.default_runner(
+        store.get_task("u_a", task["id"]) | {"enabled": True},
+        "fire-1", authorization_check=store.is_authorized)
+    assert outcome == "skipped" and run_id is None
+    assert "授权" in detail
+
+
+def test_explicit_grant_allows_other_readonly_action(store, monkeypatch) -> None:
+    """显式授权把无人值守范围扩到具体只读动作；未授权仍拒绝。"""
+    from src.agent import scheduler
+
+    monkeypatch.setenv("AGENT_ENABLE_TOOLS", "1")
+    monkeypatch.setenv("OS_AGENT_RUNS_DB", str(store.path.parent / "runs.db"))
+    calls = []
+    monkeypatch.setattr(scheduler, "_dispatch",
+                        lambda task: (calls.append(task["action"]), (True, "", None))[1])
+    task = {"id": "granted", "user_id": "u_a", "action": "read_file",
+            "args": {"path": "x.txt"}, "action_version": None}
+    assert scheduler.default_runner(
+        task, "one", authorization_check=store.is_authorized)[0] == "skipped"
+    assert not calls
+    store.set_authorization("u_a", "read_file", True)
+    outcome, run_id, _ = scheduler.default_runner(
+        task, "two", authorization_check=store.is_authorized)
+    assert outcome == "executed" and run_id
+    assert calls == ["read_file"]
+
+
+class _FakePluginHost:
+    def __init__(self, version: str, *, enabled: bool = True, executable: bool = True):
+        self.version = version
+        self.enabled = enabled
+        self.executable = executable
+
+    def list_installed(self):
+        return [{"plugin_id": "demo", "version": self.version,
+                 "enabled": self.enabled, "executable": self.executable}]
+
+
+def _register_demo_plugin_action(monkeypatch):
+    from src.agent.actions import Action, register_action, unregister_action
+
+    def execute(**_kwargs):
+        return True, "demo"
+
+    action = Action(name="plugin.demo.echo", schema={}, validate=lambda args: args,
+                    execute=execute)
+    register_action(action)
+    monkeypatch.setenv("AGENT_ENABLE_TOOLS", "1")
+    return action, unregister_action
+
+
+def test_plugin_version_change_requires_review(monkeypatch, tmp_path) -> None:
+    """插件版本与任务绑定不一致 → needs_review，且不执行。"""
+    from src.agent import scheduler
+
+    monkeypatch.setenv("OS_AGENT_RUNS_DB", str(tmp_path / "runs.db"))
+    _action, unregister = _register_demo_plugin_action(monkeypatch)
+    calls = []
+    monkeypatch.setattr(scheduler, "_dispatch",
+                        lambda task: (calls.append(task["action"]), (True, "", None))[1])
+    task = {"id": "p1", "user_id": "u_a", "action": "plugin.demo.echo",
+            "args": {}, "action_version": "1.0"}
+    try:
+        outcome, run_id, detail = scheduler.default_runner(
+            task, "one", plugin_host=_FakePluginHost("2.0"))
+        assert outcome == "needs_review" and run_id is None
+        assert "版本已变更" in detail and "1.0" in detail and "2.0" in detail
+        assert not calls
+        # 版本一致且显式授权 → 可执行
+        outcome, run_id, _ = scheduler.default_runner(
+            task, "two", plugin_host=_FakePluginHost("1.0"),
+            authorization_check=lambda user, action: True)
+        assert outcome == "executed" and run_id
+        assert calls == ["plugin.demo.echo"]
+    finally:
+        unregister("plugin.demo.echo")
+
+
+def test_confirm_executes_waiting_write(store, monkeypatch, tmp_path) -> None:
+    """人在场确认后可执行变更类触发；确认记录与运行记录落盘。"""
+    from src.agent import scheduler
+
+    monkeypatch.setenv("AGENT_ENABLE_TOOLS", "1")
+    monkeypatch.setenv("AGENT_EXEC_CWD", str(tmp_path))
+    monkeypatch.setenv("OS_AGENT_RUNS_DB", str(tmp_path / "runs.db"))
+    task = store.create_task("u_a", "write_file",
+                             {"path": "confirmed.txt", "content": "ok"},
+                             schedule_kind="interval",
+                             schedule={"every_seconds": 60})
+    waiting = scheduler.default_runner(task, "fire-1")
+    assert waiting[0] == "waiting_confirmation"
+    assert not (tmp_path / "confirmed.txt").exists()
+    outcome, run_id, _ = scheduler.default_runner(
+        task, "fire-1", run_store=None, confirmed=True)
+    assert outcome == "executed" and run_id
+    assert (tmp_path / "confirmed.txt").read_text(encoding="utf-8") == "ok"
+
+
+def test_once_with_subsecond_at_is_not_marked_missed(store) -> None:
+    """带微秒的一次性 at：首次到点必须执行，不能被误判为错过。"""
+    clock = FakeClock(datetime(2026, 11, 26, 9, 0, tzinfo=timezone.utc))
+    at = datetime.fromtimestamp(clock.ts + 2.5, tz=timezone.utc).isoformat()
+    store.create_task("u_a", "calculate", {"expression": "1"},
+                      schedule_kind="once", schedule={"at": at}, now=clock.iso())
+    calls: list = []
+    sched = LocalScheduler(store, clock=clock, sleep=lambda s: None,
+                           runner=_runner_records(calls))
+    sched.tick()
+    clock.advance(3)
+    fired = sched.tick()
+    assert [f["outcome"] for f in fired] == ["executed"], fired
+    assert len(calls) == 1
+
+
+def test_authorization_listing_merges_defaults_and_explicit_overrides(store) -> None:
+    """授权清单：默认项可见；显式撤销/授权覆盖默认且标注来源。"""
+    store.set_authorization("u_a", "read_file", True)
+    store.set_authorization("u_a", "calculate", False)
+    rows = {row["action"]: row for row in store.list_authorizations("u_a")}
+    assert rows["calculate"]["granted"] is False
+    assert rows["calculate"]["source"] == "explicit"
+    assert rows["get_current_datetime"]["granted"] is True
+    assert rows["get_current_datetime"]["source"] == "default"
+    assert rows["read_file"]["granted"] is True
+    # 另一用户不受影响
+    other = {row["action"]: row for row in store.list_authorizations("u_b")}
+    assert other["calculate"]["granted"] is True

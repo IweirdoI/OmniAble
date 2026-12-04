@@ -122,6 +122,14 @@ class SchedulerTaskCreate(BaseModel):
     schedule: dict[str, Any] = Field(default_factory=dict)
 
 
+class SchedulerAuthorizationRequest(BaseModel):
+    granted: bool
+
+
+class SchedulerConfirmRequest(BaseModel):
+    fire_key: str = Field(min_length=1, max_length=200)
+
+
 class ConfirmationDecision(BaseModel):
     # 一次性确认决定（TASK-020 / Issue #25）：approve / deny；
     # token 为 SSE confirmation_request 事件下发的可信宿主凭据
@@ -492,13 +500,39 @@ def agent_capabilities() -> dict[str, Any]:
 # 预览与触发历史（错过/等待/实际结果）。调度触发在宿主进程内（run_forever）。
 # ---------------------------------------------------------------------------
 
+def _scheduler_action_binding(action: str) -> tuple[Any, str | None]:
+    """校验动作存在，并返回插件动作创建时绑定的版本（内置动作 None）。"""
+    from src.agent.actions import get_action
+    module_action = get_action(action)
+    if module_action is None:
+        raise HTTPException(status_code=422, detail=f"动作不存在或当前不可用：{action}")
+    if not action.startswith("plugin."):
+        return module_action, None
+    parts = action.split(".", 2)
+    if len(parts) < 3:
+        raise HTTPException(status_code=422, detail="插件动作名无效")
+    plugin_id = parts[1]
+    row = next((p for p in plugin_host.list_installed()
+                if p.get("plugin_id") == plugin_id), None)
+    if row is None or not row.get("enabled") or not row.get("executable"):
+        raise HTTPException(status_code=422, detail="插件未安装、已停用或不可执行")
+    return module_action, str(row.get("version") or "")
+
+
+def _scheduler_runner():
+    return partial(default_runner, run_store=run_store, plugin_host=plugin_host,
+                   authorization_check=scheduler_store.is_authorized)
+
+
 @app.post("/agent/scheduler/tasks")
 def create_scheduler_task(req: SchedulerTaskCreate) -> dict[str, Any]:
     """新建任务（严格用户隔离；schedule 语义见 docs/AGENT_SCHEDULER.md）。"""
+    _, action_version = _scheduler_action_binding(req.action)
     try:
         task = scheduler_store.create_task(
             req.user_id, req.action, req.arguments,
-            schedule_kind=req.schedule_kind, schedule=req.schedule)
+            schedule_kind=req.schedule_kind, schedule=req.schedule,
+            action_version=action_version)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return task
@@ -507,6 +541,21 @@ def create_scheduler_task(req: SchedulerTaskCreate) -> dict[str, Any]:
 @app.get("/agent/scheduler/tasks/{user_id}")
 def list_scheduler_tasks(user_id: str) -> dict[str, Any]:
     return {"user_id": user_id, "tasks": scheduler_store.list_tasks(user_id)}
+
+
+@app.get("/agent/scheduler/authorizations/{user_id}")
+def list_scheduler_authorizations(user_id: str) -> dict[str, Any]:
+    """无人值守授权清单：默认项 + 用户显式授权/撤销。"""
+    return {"user_id": user_id,
+            "authorizations": scheduler_store.list_authorizations(user_id)}
+
+
+@app.post("/agent/scheduler/authorizations/{user_id}/{action}")
+def set_scheduler_authorization(user_id: str, action: str,
+                                req: SchedulerAuthorizationRequest) -> dict[str, Any]:
+    """授权/撤销无人值守动作；撤销会暂停使用该动作的任务。"""
+    _scheduler_action_binding(action)
+    return scheduler_store.set_authorization(user_id, action, req.granted)
 
 
 @app.get("/agent/scheduler/tasks/{user_id}/{task_id}/preview")
@@ -553,6 +602,33 @@ def scheduler_task_history(
         raise HTTPException(status_code=404, detail="task not found")
     return {"task_id": task_id,
             "history": scheduler_store.fire_history(user_id, task_id, limit=limit)}
+
+
+@app.post("/agent/scheduler/tasks/{user_id}/{task_id}/confirm")
+def confirm_scheduler_fire(user_id: str, task_id: str,
+                           req: SchedulerConfirmRequest) -> dict[str, Any]:
+    """待确认入口：用户在场确认一次 waiting_confirmation 触发。
+
+    确认即人工授权本次执行：重查动作可用性、授权和插件版本后执行一次；
+    失败/版本变化如实落历史，不伪造成功。
+    """
+    task = scheduler_store.get_task(user_id, task_id)
+    fire = scheduler_store.get_fire(user_id, task_id, req.fire_key)
+    if task is None or fire is None:
+        raise HTTPException(status_code=404, detail="task or fire not found")
+    if fire["outcome"] != "waiting_confirmation":
+        raise HTTPException(status_code=409, detail="该触发不在待确认状态")
+    outcome, run_id, detail = default_runner(
+        task, req.fire_key, run_store=run_store, plugin_host=plugin_host,
+        authorization_check=scheduler_store.is_authorized, confirmed=True)
+    if outcome == "waiting_confirmation":
+        outcome, detail = "failed", "确认后仍未执行"
+    if not scheduler_store.resolve_fire(
+            user_id, task_id, req.fire_key, expected="waiting_confirmation",
+            outcome=outcome, run_id=run_id, detail=detail):
+        raise HTTPException(status_code=409, detail="触发状态已变化")
+    return {"task_id": task_id, "fire_key": req.fire_key,
+            "outcome": outcome, "run_id": run_id, "detail": detail}
 
 
 # 受限插件宿主（TASK-024 / Issue #32）：安装/启用/停用/升级/回滚（可审计）
@@ -879,7 +955,7 @@ async def start_scheduler_loop() -> None:
     global _scheduler_loop, _scheduler_thread
     if _scheduler_thread is not None and _scheduler_thread.is_alive():
         return  # 测试中多次 startup 防重入
-    _scheduler_loop = LocalScheduler(scheduler_store, runner=partial(default_runner, run_store=run_store))
+    _scheduler_loop = LocalScheduler(scheduler_store, runner=_scheduler_runner())
     _scheduler_thread = threading.Thread(
         target=_scheduler_loop.run_forever, daemon=True, name="mokoa-scheduler")
     _scheduler_thread.start()

@@ -23,6 +23,11 @@ os.environ['OS_AGENT_SESSIONS_DB'] = str(out / 'sessions.db')
 os.environ['OS_AGENT_RUNS_DB'] = str(out / 'runs.db')
 os.environ['OS_AGENT_TASKS_DB'] = str(out / 'tasks.db')
 # TASK-021 browser evidence: read-only action buttons share the model catalog.
+# TASK-031 browser evidence: isolated scheduler DB; the host loop starts with
+# the app and fires due tasks in this fixture only.
+os.environ['OS_AGENT_SCHEDULER_DB'] = str(out / 'scheduler.db')
+# TASK-031 needs the shared action catalog and a writable workspace for the
+# waiting-confirmation browser scenario.
 os.environ['AGENT_ENABLE_WORKSPACE'] = '1'
 os.environ['AGENT_ENABLE_TOOLS'] = '1'
 os.environ['AGENT_EXEC_CWD'] = str(out)

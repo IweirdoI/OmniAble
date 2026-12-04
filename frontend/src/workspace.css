@@ -180,6 +180,38 @@
 .ws-browser-note { display: flex; gap: 8px; justify-content: space-between; padding: 7px 12px; background: #1b222d; color: var(--faint); font-size: 10px; line-height: 1.5; }
 .ws-browser-note a { color: var(--accent); white-space: nowrap; }
 .ws-browser iframe { flex: 1; width: 100%; min-height: 280px; border: 0; background: #fff; }
+.ws-scheduler { display: grid; flex: 1; grid-template-columns: minmax(180px, 34%) minmax(0, 1fr); min-height: 0; }
+.ws-scheduler-list { min-height: 0; overflow: auto; border-right: 1px solid var(--border-soft); }
+.ws-scheduler-head { display: flex; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid var(--border-soft); color: var(--muted); font-size: 11px; }
+.ws-scheduler-head b { color: var(--text); font-size: 12px; font-weight: 500; }
+.ws-sched-task { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 9px 12px; border: 0; border-bottom: 1px solid #20262f; background: transparent; color: var(--muted); text-align: left; }
+.ws-sched-task:hover { background: #1d222a; }
+.ws-sched-task.selected { background: #223049; color: var(--text); }
+.ws-sched-task b { overflow: hidden; font: 12px Consolas, monospace; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.ws-sched-task small { color: var(--faint); font-size: 10px; }
+.ws-sched-task span { align-self: flex-start; font-size: 10px; }
+.ws-sched-task span.ok { color: var(--success); }
+.ws-sched-task span.muted { color: var(--faint); }
+.ws-scheduler-detail { display: flex; flex-direction: column; min-height: 0; overflow: auto; padding: 0 12px 14px; }
+.ws-sched-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 12px 0 8px; }
+.ws-sched-detail-head h3 { margin: 2px 0 0; overflow-wrap: anywhere; font: 14px Consolas, monospace; }
+.ws-sched-tools { display: flex; gap: 4px; }
+.ws-sched-tools button, .ws-sched-history button { min-height: 34px; padding: 4px 8px; border: 1px solid #3e4856; border-radius: 5px; background: transparent; color: var(--muted); font-size: 11px; }
+.ws-sched-tools button:hover, .ws-sched-history button:hover { background: #1e242d; color: var(--text); }
+.ws-sched-tools .ws-delete { color: #f1b6b9; }
+.ws-sched-meta { display: flex; flex-direction: column; gap: 5px; padding: 8px 10px; border: 1px solid var(--border-soft); border-radius: 6px; background: #171b21; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.ws-sched-meta .text-button { margin-left: 4px; padding: 0; border: 0; background: none; color: var(--accent); font-size: 11px; text-decoration: underline; }
+.ws-scheduler-detail h4 { margin: 14px 0 6px; color: var(--muted); font-size: 11px; font-weight: 500; letter-spacing: .04em; }
+.ws-sched-history { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.ws-sched-history li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px 8px; padding: 8px 9px; border: 1px solid #252c36; border-radius: 6px; background: #171b21; }
+.ws-sched-history time { color: var(--faint); font: 10px Consolas, monospace; }
+.ws-sched-history small { grid-column: 1 / -1; color: var(--muted); font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
+.ws-sched-history button { grid-row: 1; grid-column: 3; }
+.ws-sched-outcome { padding: 2px 6px; border-radius: 999px; border: 1px solid #3a4450; color: var(--muted); font-size: 10px; white-space: nowrap; }
+.ws-sched-outcome.ok { border-color: #2e5b3f; color: var(--success); }
+.ws-sched-outcome.error { border-color: #693a3f; color: #f1b6b9; }
+.ws-sched-outcome.warn { border-color: #66522d; color: var(--warning); }
+.ws-sched-outcome.wait { border-color: #3f5d82; color: #a9c5e7; }
 
 .ws-action-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; }
 .ws-action-list button { border: 1px solid var(--border); border-radius: 8px; background: var(--panel-raised); color: var(--text); padding: 6px 10px; font-size: 12px; }
