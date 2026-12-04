@@ -581,4 +581,3 @@ def probe_net():
     # runner 只回 str(exc)，不带类名；关键是不再退化为 NameError
     assert "被宿主拒绝" in error, f"拒绝文案缺失：{error}"
     assert "NameError" not in error
-

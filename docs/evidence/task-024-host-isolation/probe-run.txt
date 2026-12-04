@@ -7,7 +7,7 @@ kernel_readback: {'limit_flags': '0x2000', 'ui': '0xbe', 'kill_on_close_set': Tr
 host_level: {"process_rc": 0, "baseline_alive": true, "file": "DENIED:PermissionError", "network": "DENIED:PermissionError", "child": "DENIED:OSError", "write": "DENIED:PermissionError", "stderr": "", "kernel_readback": {"limit_flags": "0x2008", "active_limit": 1, "ui": "0xbe", "kill_on_close": true, "active_process_blocked": true}}
 plugin_isolation: {"identities_distinct": true, "alpha": {"own": "ALPHA", "other": "DENIED:PermissionError"}, "beta": {"own": "BETA", "other": "DENIED:PermissionError"}, "multi_v1": {"own": "VERSION-ONE", "other": "DENIED:PermissionError"}, "multi_v2": {"own": "VERSION-TWO", "other": "DENIED:PermissionError"}, "two_plugins_isolated": true, "two_versions_isolated": true}
 
-evidence: C:\Users\HXF\AppData\Local\Temp\task024-probe-lcov4_sp\task024-isolation-evidence.json
+evidence: <temporary-directory>/task024-isolation-evidence.json
 {
   "generated_at": "2026-12-04T18:47:13",
   "host": "windows",
