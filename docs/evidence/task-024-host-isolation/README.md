@@ -31,6 +31,7 @@
 | 插件 B 身份读插件 A 目录 | `DENIED:PermissionError` | 每插件独立 AppContainer SID |
 | 同一插件 v1 身份读 v2 目录 | `DENIED:PermissionError` | 每插件版本独立 SID |
 | 同一插件 v2 身份读 v1 目录 | `DENIED:PermissionError` | 每插件版本独立 SID |
+| 停用插件后调用 `run_action` | `插件未安装或已停用` | 宿主注册表/执行入口 |
 
 说明：旧探针的 `kernel_readback`（`0x2000`）只覆盖生命周期/UI 兜底；本轮的
 `host_level.kernel_readback` 才是执行路径的强制限制（`0x2008` + `active_limit=1`）。

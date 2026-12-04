@@ -294,6 +294,14 @@ def main():
                               "blocked": (not ok) and "越界" in str(content)}
     print("file_probe:", ok, str(content)[:100])
 
+    host.set_enabled(installed["plugin_id"], False)
+    disabled_ok, disabled_msg = _run("echo", {"text": "should-not-run"})
+    host.set_enabled(installed["plugin_id"], True)
+    evidence["disabled_probe"] = {"ok": disabled_ok,
+                                  "detail": str(disabled_msg)[:160],
+                                  "blocked": disabled_ok is False}
+    print("disabled_probe:", disabled_ok, str(disabled_msg)[:80])
+
     # -- ②b 运行时层：网络/子进程 import 的受限改写（真实生成 + 执行）---
     restricted = host._build_restricted_source_from_source(source_dir, "probe_net")
     import_lines = [ln.strip() for ln in restricted.splitlines()
