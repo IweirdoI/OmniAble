@@ -75,6 +75,9 @@ const waitForHistory = async (taskId, outcome, timeout = 20000) => {
       (document.querySelector('[data-testid=sched-fire-0]')?.textContent || '').includes('等待确认'))
     const waitingText = await page.getByTestId('sched-fire-0').textContent()
     assert.match(waitingText, /变更类动作需人在场确认/)
+    assert.match(await page.getByTestId('sched-binding').textContent(),
+      /sched-confirmed\.txt/)
+    assert.match(await page.getByTestId('sched-next').textContent(), /下次执行：/)
     check('a high-impact fire waits for a human and is shown as waiting')
 
     await page.getByTestId('sched-confirm-0').click()

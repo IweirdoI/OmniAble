@@ -503,17 +503,13 @@ def agent_capabilities() -> dict[str, Any]:
 def _scheduler_action_binding(action: str) -> tuple[Any, str | None]:
     """校验动作存在，并返回插件动作创建时绑定的版本（内置动作 None）。"""
     from src.agent.actions import get_action
+    from src.agent.scheduler import resolve_plugin_action
     module_action = get_action(action)
     if module_action is None:
         raise HTTPException(status_code=422, detail=f"动作不存在或当前不可用：{action}")
     if not action.startswith("plugin."):
         return module_action, None
-    parts = action.split(".", 2)
-    if len(parts) < 3:
-        raise HTTPException(status_code=422, detail="插件动作名无效")
-    plugin_id = parts[1]
-    row = next((p for p in plugin_host.list_installed()
-                if p.get("plugin_id") == plugin_id), None)
+    row = resolve_plugin_action(action, plugin_host)
     if row is None or not row.get("enabled") or not row.get("executable"):
         raise HTTPException(status_code=422, detail="插件未安装、已停用或不可执行")
     return module_action, str(row.get("version") or "")
@@ -616,15 +612,24 @@ def confirm_scheduler_fire(user_id: str, task_id: str,
     fire = scheduler_store.get_fire(user_id, task_id, req.fire_key)
     if task is None or fire is None:
         raise HTTPException(status_code=404, detail="task or fire not found")
+    if not task["enabled"]:
+        raise HTTPException(status_code=409, detail="任务已暂停，不能确认旧触发")
     if fire["outcome"] != "waiting_confirmation":
         raise HTTPException(status_code=409, detail="该触发不在待确认状态")
-    outcome, run_id, detail = default_runner(
-        task, req.fire_key, run_store=run_store, plugin_host=plugin_host,
-        authorization_check=scheduler_store.is_authorized, confirmed=True)
+    # 执行前原子领取：并发确认只有一个进入执行，回执不会被后到请求覆盖。
+    if not scheduler_store.claim_confirmation(user_id, task_id, req.fire_key):
+        raise HTTPException(status_code=409, detail="该触发已在确认执行或状态已变化")
+    try:
+        outcome, run_id, detail = default_runner(
+            task, req.fire_key, run_store=run_store, plugin_host=plugin_host,
+            authorization_check=scheduler_store.is_authorized, confirmed=True,
+            confirmation=fire.get("confirmation"))
+    except Exception:  # noqa: BLE001 —— 失败如实落历史
+        outcome, run_id, detail = "failed", None, "确认执行异常"
     if outcome == "waiting_confirmation":
         outcome, detail = "failed", "确认后仍未执行"
     if not scheduler_store.resolve_fire(
-            user_id, task_id, req.fire_key, expected="waiting_confirmation",
+            user_id, task_id, req.fire_key, expected="confirming",
             outcome=outcome, run_id=run_id, detail=detail):
         raise HTTPException(status_code=409, detail="触发状态已变化")
     return {"task_id": task_id, "fire_key": req.fire_key,

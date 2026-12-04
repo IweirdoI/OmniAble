@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -487,7 +488,7 @@ def test_unattended_runner_blocks_access_and_omits_output(store, monkeypatch) ->
     monkeypatch.setenv("OS_AGENT_RUNS_DB", str(store.path.parent / "runs.db"))
     calls = []
 
-    def dispatch(task):
+    def dispatch(task, **_kwargs):
         calls.append(task["action"])
         return True, "fixture confidential output", None
 
@@ -537,7 +538,7 @@ def test_explicit_grant_allows_other_readonly_action(store, monkeypatch) -> None
     monkeypatch.setenv("OS_AGENT_RUNS_DB", str(store.path.parent / "runs.db"))
     calls = []
     monkeypatch.setattr(scheduler, "_dispatch",
-                        lambda task: (calls.append(task["action"]), (True, "", None))[1])
+                        lambda task, **kwargs: (calls.append(task["action"]), (True, "", None))[1])
     task = {"id": "granted", "user_id": "u_a", "action": "read_file",
             "args": {"path": "x.txt"}, "action_version": None}
     assert scheduler.default_runner(
@@ -582,7 +583,7 @@ def test_plugin_version_change_requires_review(monkeypatch, tmp_path) -> None:
     _action, unregister = _register_demo_plugin_action(monkeypatch)
     calls = []
     monkeypatch.setattr(scheduler, "_dispatch",
-                        lambda task: (calls.append(task["action"]), (True, "", None))[1])
+                        lambda task, **kwargs: (calls.append(task["action"]), (True, "", None))[1])
     task = {"id": "p1", "user_id": "u_a", "action": "plugin.demo.echo",
             "args": {}, "action_version": "1.0"}
     try:
@@ -615,10 +616,102 @@ def test_confirm_executes_waiting_write(store, monkeypatch, tmp_path) -> None:
     waiting = scheduler.default_runner(task, "fire-1")
     assert waiting[0] == "waiting_confirmation"
     assert not (tmp_path / "confirmed.txt").exists()
+    binding = scheduler._confirmation_binding(task)
+    assert binding and binding["kind"] == "file" and binding["target_exists"] is False
+    assert scheduler.default_runner(
+        task, "fire-1", confirmed=True)[0] == "skipped", "缺少目标版本不得执行"
     outcome, run_id, _ = scheduler.default_runner(
-        task, "fire-1", run_store=None, confirmed=True)
+        task, "fire-1", run_store=None, confirmed=True, confirmation=binding)
     assert outcome == "executed" and run_id
     assert (tmp_path / "confirmed.txt").read_text(encoding="utf-8") == "ok"
+
+
+def test_confirm_rejects_target_changed_after_binding(store, monkeypatch, tmp_path) -> None:
+    """确认绑定的目标版本在等待期间变化 → 拒绝写入，不覆盖新内容。"""
+    from src.agent import scheduler
+
+    monkeypatch.setenv("AGENT_ENABLE_TOOLS", "1")
+    monkeypatch.setenv("AGENT_EXEC_CWD", str(tmp_path))
+    target = tmp_path / "bound.txt"
+    target.write_text("original", encoding="utf-8")
+    task = store.create_task("u_a", "write_file",
+                             {"path": "bound.txt", "content": "new", "overwrite": True},
+                             schedule_kind="interval", schedule={"every_seconds": 60})
+    assert scheduler.default_runner(task, "fire-1")[0] == "waiting_confirmation"
+    binding = scheduler._confirmation_binding(task)
+    assert binding and binding["path"] == "bound.txt" and binding["expected_revision"]
+    target.write_text("changed elsewhere", encoding="utf-8")
+    outcome, run_id, detail = scheduler.default_runner(
+        task, "fire-1", confirmed=True, confirmation=binding)
+    assert outcome == "failed" and run_id
+    assert detail == "confirmation_revision_changed"
+    assert target.read_text(encoding="utf-8") == "changed elsewhere"
+
+
+def test_confirm_rejects_target_created_after_binding(store, monkeypatch, tmp_path) -> None:
+    """确认时目标从“不存在”变为存在 → 同样拒绝。"""
+    from src.agent import scheduler
+
+    monkeypatch.setenv("AGENT_ENABLE_TOOLS", "1")
+    monkeypatch.setenv("AGENT_EXEC_CWD", str(tmp_path))
+    task = store.create_task("u_a", "write_file",
+                             {"path": "appeared.txt", "content": "new"},
+                             schedule_kind="interval", schedule={"every_seconds": 60})
+    assert scheduler.default_runner(task, "fire-1")[0] == "waiting_confirmation"
+    binding = scheduler._confirmation_binding(task)
+    assert binding and binding["target_exists"] is False
+    (tmp_path / "appeared.txt").write_text("raced", encoding="utf-8")
+    outcome, _run_id, detail = scheduler.default_runner(
+        task, "fire-1", confirmed=True, confirmation=binding)
+    assert outcome == "failed" and detail == "confirmation_revision_changed"
+    assert (tmp_path / "appeared.txt").read_text(encoding="utf-8") == "raced"
+
+
+def test_confirm_claim_is_atomic_and_rejects_paused_task(store) -> None:
+    """并发确认只有一个领取成功；暂停任务不能确认旧触发。"""
+    task = store.create_task("u_a", "write_file",
+                             {"path": "claim.txt", "content": "x"},
+                             schedule_kind="interval", schedule={"every_seconds": 60})
+    fire_key = f"{task['id']}@2026-12-04T10:00:00+08:00"
+    store.claim_fire(task["id"], fire_key, fired_at="2026-12-04T10:00:00+08:00",
+                     outcome="waiting_confirmation")
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(
+            lambda _i: store.claim_confirmation("u_a", task["id"], fire_key), range(2)))
+    assert results.count(True) == 1 and results.count(False) == 1
+    # 已领取的确认可以被恢复逻辑标为待核对（模拟进程崩溃）
+    assert store.mark_stale_confirmations(stale_seconds=0,
+                                          now=time.time() + 1) == 1
+    assert store.get_fire("u_a", task["id"], fire_key)["outcome"] == "needs_review"
+
+    other = store.create_task("u_a", "write_file",
+                              {"path": "paused.txt", "content": "x"},
+                              schedule_kind="interval", schedule={"every_seconds": 60})
+    other_key = f"{other['id']}@2026-12-04T11:00:00+08:00"
+    store.claim_fire(other["id"], other_key, fired_at="2026-12-04T11:00:00+08:00",
+                     outcome="waiting_confirmation")
+    store.set_enabled("u_a", other["id"], False)
+    assert store.claim_confirmation("u_a", other["id"], other_key) is False
+
+
+def test_plugin_action_resolves_full_dotted_plugin_id() -> None:
+    """真实插件 ID 含点号时，不能用 split('.', 2) 截断。"""
+    from src.agent import scheduler
+
+    class Host:
+        def list_installed(self):
+            return [{"plugin_id": "com.example.hostfixture", "version": "1.0.0",
+                     "enabled": True, "executable": True}]
+
+    action = "plugin.com.example.hostfixture.echo"
+    row = scheduler.resolve_plugin_action(action, Host())
+    assert row and row["plugin_id"] == "com.example.hostfixture"
+    task = {"action": action, "action_version": "1.0.0"}
+    assert scheduler._plugin_binding_error(task, Host()) == (None, False)
+    task["action_version"] = "0.9.0"
+    error, review = scheduler._plugin_binding_error(task, Host())
+    assert review and "版本已变更" in error
 
 
 def test_once_with_subsecond_at_is_not_marked_missed(store) -> None:
@@ -650,3 +743,55 @@ def test_authorization_listing_merges_defaults_and_explicit_overrides(store) -> 
     # 另一用户不受影响
     other = {row["action"]: row for row in store.list_authorizations("u_b")}
     assert other["calculate"]["granted"] is True
+
+
+def test_confirm_endpoint_claims_before_execution(tmp_path, monkeypatch) -> None:
+    """确认接口先原子领取再执行：并发第二请求 409，不覆盖首个回执。"""
+    from fastapi import HTTPException
+    import api.server as server
+    from src.agent.scheduler import TaskStore
+
+    store = TaskStore(tmp_path / "scheduler.db")
+    monkeypatch.setattr(server, "scheduler_store", store)
+    task = store.create_task("u_a", "write_file",
+                             {"path": "endpoint.txt", "content": "x"},
+                             schedule_kind="interval", schedule={"every_seconds": 60})
+    fire_key = f"{task['id']}@2026-12-04T12:00:00+08:00"
+    store.claim_fire(task["id"], fire_key, fired_at="2026-12-04T12:00:00+08:00",
+                     outcome="waiting_confirmation")
+    store.set_fire_confirmation(task["id"], fire_key, {
+        "kind": "file", "action": "write_file", "path": "endpoint.txt",
+        "target_exists": False, "expected_revision": None, "summary": "写入 1 字符"})
+    started = threading.Event()
+    release = threading.Event()
+    calls: list[str] = []
+
+    def fake_runner(_task, key, **_kwargs):
+        calls.append(key)
+        started.set()
+        release.wait(3)
+        return "executed", "run-1", None
+
+    monkeypatch.setattr(server, "default_runner", fake_runner)
+    results: list[dict] = []
+    errors: list[int] = []
+
+    def invoke():
+        try:
+            results.append(server.confirm_scheduler_fire(
+                "u_a", task["id"], server.SchedulerConfirmRequest(fire_key=fire_key)))
+        except HTTPException as exc:
+            errors.append(exc.status_code)
+
+    first = threading.Thread(target=invoke)
+    first.start()
+    assert started.wait(2), "首个确认未进入执行"
+    second = threading.Thread(target=invoke)
+    second.start()
+    second.join(3)
+    release.set()
+    first.join(3)
+    assert calls == [fire_key], "同一火次只能执行一次"
+    assert len(results) == 1 and errors == [409]
+    assert store.get_fire("u_a", task["id"], fire_key)["outcome"] == "executed"
+    store.close()

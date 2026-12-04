@@ -46,6 +46,7 @@ export function scheduleSummary(task) {
 export function createScheduler(state, request, getUser = () => '') {
   let loadVersion = 0
   let historyVersion = 0
+  let previewVersion = 0
   let mutationVersion = 0
 
   const user = () => String(getUser() || '').trim()
@@ -70,6 +71,8 @@ export function createScheduler(state, request, getUser = () => '') {
       if (state.selectedId && !state.tasks.some(task => task.id === state.selectedId)) {
         state.selectedId = ''
         state.history = []
+        state.preview = null
+        state.previewStatus = 'idle'
       }
       state.status = 'ready'
       return true
@@ -102,10 +105,33 @@ export function createScheduler(state, request, getUser = () => '') {
     }
   }
 
+  async function loadPreview(taskId = state.selectedId) {
+    const userId = user()
+    if (!userId || !taskId) return false
+    const version = ++previewVersion
+    state.previewStatus = 'loading'
+    state.previewError = null
+    try {
+      const data = await request(
+        `/agent/scheduler/tasks/${encodeURIComponent(userId)}/${encodeURIComponent(taskId)}/preview`)
+      if (version !== previewVersion) return false
+      state.preview = data
+      state.previewStatus = 'ready'
+      return true
+    } catch (error) {
+      if (version !== previewVersion) return false
+      state.preview = null
+      state.previewStatus = 'error'
+      state.previewError = error.message
+      return false
+    }
+  }
+
   async function select(taskId) {
     state.selectedId = taskId
     state.history = []
-    return loadHistory(taskId)
+    state.preview = null
+    return Promise.all([loadHistory(taskId), loadPreview(taskId)]).then(([history]) => history)
   }
 
   async function confirm(fireKey) {
@@ -149,7 +175,10 @@ export function createScheduler(state, request, getUser = () => '') {
         ? `已授权无人值守：${action}`
         : `已撤销授权：${action}${data.paused_tasks ? `（暂停 ${data.paused_tasks} 个任务）` : ''}`
       await load()
-      if (state.selectedId) await loadHistory(state.selectedId)
+      if (state.selectedId) {
+        await loadHistory(state.selectedId)
+        await loadPreview(state.selectedId)
+      }
       return true
     } catch (error) {
       if (version !== mutationVersion) return false
@@ -174,6 +203,7 @@ export function createScheduler(state, request, getUser = () => '') {
       if (version !== mutationVersion) return false
       state.notice = enabled ? '任务已恢复' : '任务已暂停'
       await load()
+      if (state.selectedId) await loadPreview(state.selectedId)
       return true
     } catch (error) {
       if (version !== mutationVersion) return false
@@ -199,6 +229,8 @@ export function createScheduler(state, request, getUser = () => '') {
       if (state.selectedId === taskId) {
         state.selectedId = ''
         state.history = []
+        state.preview = null
+        state.previewStatus = 'idle'
       }
       state.notice = '任务已删除'
       await load()
@@ -215,6 +247,7 @@ export function createScheduler(state, request, getUser = () => '') {
   function reset() {
     loadVersion += 1
     historyVersion += 1
+    previewVersion += 1
     mutationVersion += 1
     state.status = 'idle'
     state.tasks = []
@@ -222,6 +255,9 @@ export function createScheduler(state, request, getUser = () => '') {
     state.history = []
     state.historyStatus = 'idle'
     state.historyError = null
+    state.preview = null
+    state.previewStatus = 'idle'
+    state.previewError = null
     state.authorizations = []
     state.error = null
     state.notice = ''

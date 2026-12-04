@@ -4,7 +4,8 @@ import { createScheduler, scheduleSummary, OUTCOME_LABELS } from '../src/schedul
 
 const state = () => ({
   status: 'idle', tasks: [], selectedId: '', history: [], historyStatus: 'idle',
-  historyError: null, authorizations: [], error: null, notice: '', busy: false,
+  historyError: null, preview: null, previewStatus: 'idle', previewError: null,
+  authorizations: [], error: null, notice: '', busy: false,
 })
 
 const task = (id, action = 'calculate', extra = {}) => ({
@@ -55,14 +56,15 @@ test('load without a user does not call the API', async () => {
   assert.match(s.error, /用户 ID/)
 })
 
-test('select loads the history and an older response is discarded', async () => {
+test('select loads the history and preview; an older history response is discarded', async () => {
   const s = state()
   let release
   const gate = new Promise(resolve => { release = resolve })
-  let call = 0
-  const scheduler = createScheduler(s, async () => {
-    call += 1
-    if (call === 1) {
+  let historyCalls = 0
+  const scheduler = createScheduler(s, async (path) => {
+    if (path.endsWith('/preview')) return { task_id: 't2', next_fire_at: '2026-12-04T11:00:00+08:00' }
+    historyCalls += 1
+    if (historyCalls === 1) {
       await gate
       return { history: [fire('executed')] }
     }
@@ -75,6 +77,8 @@ test('select loads the history and an older response is discarded', async () => 
   assert.equal(await second, true)
   assert.equal(s.selectedId, 't2')
   assert.equal(s.history[0].outcome, 'waiting_confirmation')
+  assert.equal(s.preview.next_fire_at, '2026-12-04T11:00:00+08:00')
+  assert.equal(s.previewStatus, 'ready')
 })
 
 test('confirm posts the fire key and refreshes history and tasks', async () => {

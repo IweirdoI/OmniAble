@@ -42,7 +42,8 @@ export default {
     // TASK-031：调度历史、待确认触发与无人值守授权（工作台入口）。
     const schedulerState = reactive({
       status: 'idle', tasks: [], selectedId: '', history: [], historyStatus: 'idle',
-      historyError: null, authorizations: [], error: null, notice: '', busy: false,
+      historyError: null, preview: null, previewStatus: 'idle', previewError: null,
+      authorizations: [], error: null, notice: '', busy: false,
     })
     const scheduler = createScheduler(
       schedulerState, (path, options) => requestApi(path, options), () => props.user)
@@ -57,6 +58,7 @@ export default {
         await scheduler.select(schedulerState.tasks[0].id)
       } else if (schedulerState.selectedId) {
         await scheduler.loadHistory(schedulerState.selectedId)
+        await scheduler.loadPreview(schedulerState.selectedId)
       }
     }
     const openScheduled = taskId => scheduler.select(taskId)
@@ -271,6 +273,8 @@ export default {
           </header>
           <div class="ws-sched-meta">
             <span>{{ SCHEDULE_LABELS[selectedTask.schedule_kind] || selectedTask.schedule_kind }}：{{ scheduleSummary(selectedTask) }}</span>
+            <span data-testid="sched-next">下次执行：{{ selectedTask.enabled ? (schedulerState.preview?.next_fire_at || '无后续') : '已暂停' }}</span>
+            <span v-if="schedulerState.previewError" class="ws-error" role="alert">{{ schedulerState.previewError }}</span>
             <span v-if="selectedTask.action_version">插件版本 v{{ selectedTask.action_version }} · 触发时复查</span>
             <span>无人值守：{{ taskAuthorization?.granted ? '已授权' : '未授权' }}
               <button type="button" class="text-button" data-testid="sched-auth-toggle" :disabled="schedulerState.busy" @click="toggleAuthorization">{{ taskAuthorization?.granted ? '撤销授权' : '授权' }}</button>
@@ -284,6 +288,13 @@ export default {
               <span class="ws-sched-outcome" :class="OUTCOME_TONES[fire.outcome] || 'muted'">{{ OUTCOME_LABELS[fire.outcome] || fire.outcome }}</span>
               <time>{{ fire.fired_at }}</time>
               <small v-if="fire.detail">{{ fire.detail }}</small>
+              <small v-if="fire.confirmation" class="ws-sched-binding" data-testid="sched-binding">
+                <template v-if="fire.confirmation.kind === 'file'">
+                  <template v-if="fire.confirmation.error">目标未能绑定：{{ fire.confirmation.error }}</template>
+                  <template v-else>目标：{{ fire.confirmation.path }} · {{ fire.confirmation.target_exists ? '版本 ' + fire.confirmation.expected_revision : '文件不存在' }} · {{ fire.confirmation.summary }}</template>
+                </template>
+                <template v-else-if="fire.confirmation.kind === 'command'">命令：{{ fire.confirmation.command }}</template>
+              </small>
               <button v-if="fire.outcome === 'waiting_confirmation'" type="button" :data-testid="'sched-confirm-' + index" :disabled="schedulerState.busy" @click="confirmFire(fire.fire_key)">确认执行</button>
             </li>
           </ol>

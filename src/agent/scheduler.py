@@ -80,6 +80,8 @@ CREATE TABLE IF NOT EXISTS fire_log (
     run_id TEXT,
     outcome TEXT NOT NULL,
     detail TEXT,
+    confirmation_json TEXT,
+    confirming_at TEXT,
     PRIMARY KEY (task_id, fire_key)
 );
 CREATE TABLE IF NOT EXISTS authorizations (
@@ -149,6 +151,11 @@ class TaskStore:
         columns = {row["name"] for row in self._conn.execute("PRAGMA table_info(tasks)")}
         if "action_version" not in columns:
             self._conn.execute("ALTER TABLE tasks ADD COLUMN action_version TEXT")
+        fire_columns = {row["name"] for row in self._conn.execute("PRAGMA table_info(fire_log)")}
+        if "confirmation_json" not in fire_columns:
+            self._conn.execute("ALTER TABLE fire_log ADD COLUMN confirmation_json TEXT")
+        if "confirming_at" not in fire_columns:
+            self._conn.execute("ALTER TABLE fire_log ADD COLUMN confirming_at TEXT")
         self._conn.commit()
 
     def close(self) -> None:
@@ -289,7 +296,7 @@ class TaskStore:
                 "SELECT f.* FROM fire_log f JOIN tasks t ON t.id=f.task_id"
                 " WHERE f.task_id=:tid AND f.fire_key=:key AND t.user_id=:u",
                 {"tid": task_id, "key": fire_key, "u": user_id}).fetchone()
-        return dict(row) if row else None
+        return self._expand_fire(row) if row else None
 
     def resolve_fire(self, user_id: str, task_id: str, fire_key: str, *,
                      expected: str, outcome: str,
@@ -304,6 +311,49 @@ class TaskStore:
                 {"o": outcome, "r": run_id, "d": detail, "t": task_id,
                  "k": fire_key, "expected": expected, "u": user_id})
             return cur.rowcount > 0
+
+    def set_fire_confirmation(self, task_id: str, fire_key: str,
+                              confirmation: dict[str, Any] | None) -> bool:
+        """登记触发时绑定的确认目标/版本（文件动作）。"""
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "UPDATE fire_log SET confirmation_json=:c"
+                " WHERE task_id=:t AND fire_key=:k",
+                {"c": json.dumps(confirmation, ensure_ascii=False) if confirmation else None,
+                 "t": task_id, "k": fire_key})
+            return cur.rowcount > 0
+
+    def claim_confirmation(self, user_id: str, task_id: str, fire_key: str,
+                           *, now: str | None = None) -> bool:
+        """原子领取一次等待中的确认；并发确认只有一个能进入执行。
+
+        条件包含任务仍启用：暂停后不能用旧确认绕过暂停。
+        """
+        ts = now or datetime.now().astimezone().isoformat(timespec="seconds")
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "UPDATE fire_log SET outcome='confirming', confirming_at=:now,"
+                " detail='确认执行中' WHERE task_id=:t AND fire_key=:k"
+                " AND outcome='waiting_confirmation'"
+                " AND EXISTS (SELECT 1 FROM tasks WHERE id=:t AND user_id=:u AND enabled=1)",
+                {"t": task_id, "k": fire_key, "u": user_id, "now": ts})
+            return cur.rowcount > 0
+
+    def mark_stale_confirmations(self, *, stale_seconds: float = 300,
+                                 now: float | None = None) -> int:
+        """确认执行进程崩溃后，超时的 confirming 转 needs_review。"""
+        current = now if now is not None else time.time()
+        cutoff = datetime.fromtimestamp(current - stale_seconds,
+                                        tz=timezone.utc).astimezone().isoformat(
+                                            timespec="seconds")
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "UPDATE fire_log SET outcome='needs_review',"
+                " detail='确认执行结果未确认' WHERE outcome='confirming'"
+                " AND confirming_at IS NOT NULL"
+                " AND julianday(confirming_at) < julianday(:cutoff)",
+                {"cutoff": cutoff})
+            return cur.rowcount
 
     def update_fire_state(self, task_id: str, *, last_fired_at: str,
                           next_fire_at: str | None, fire_key: str | None = None) -> None:
@@ -392,7 +442,7 @@ class TaskStore:
                 " WHERE f.task_id=:tid AND t.user_id=:u"
                 " ORDER BY f.fired_at DESC LIMIT :l",
                 {"tid": task_id, "u": user_id, "l": limit}).fetchall()
-        return [dict(r) for r in rows]
+        return [self._expand_fire(r) for r in rows]
 
     # -- 租约（双实例互斥） --------------------------------------------------
 
@@ -422,6 +472,16 @@ class TaskStore:
         record["args"] = json.loads(record.pop("args_json") or "{}")
         record["schedule"] = json.loads(record.pop("schedule_json") or "{}")
         record["enabled"] = bool(record["enabled"])
+        return record
+
+    @staticmethod
+    def _expand_fire(row: sqlite3.Row) -> dict[str, Any]:
+        record = dict(row)
+        confirmation = record.pop("confirmation_json", None)
+        try:
+            record["confirmation"] = json.loads(confirmation) if confirmation else None
+        except ValueError:
+            record["confirmation"] = None
         return record
 
 
@@ -548,6 +608,7 @@ class LocalScheduler:
         # 重启恢复（复核项）：上一进程崩溃遗留的 pending 触发——结果无法
         # 确认，明确标为 needs_review（待核对），不冒充成功/失败。
         self.store.mark_pending_fires_needs_review(self.instance_id, self._clock())
+        self.store.mark_stale_confirmations(now=self._clock())
         fired: list[dict[str, Any]] = []
         for task in self._due_tasks(user_ids):
             if self._stop.is_set():
@@ -603,6 +664,9 @@ class LocalScheduler:
                     outcome, run_id, detail = "missed", None, "错过（仅记录，不补发）"
                 if self.store.update_fire_outcome(
                         task["id"], fire_key, outcome=outcome, run_id=run_id, detail=detail):
+                    if outcome == "waiting_confirmation":
+                        self.store.set_fire_confirmation(
+                            task["id"], fire_key, _confirmation_binding(task))
                     results.append({"task_id": task["id"], "fire_key": fire_key,
                                     "outcome": outcome, "run_id": run_id,
                                     "detail": detail, "missed": multiple})
@@ -641,11 +705,65 @@ class LocalScheduler:
 # 默认执行器：对接 TASK-022 运行记录 + TASK-021 动作目录
 # ---------------------------------------------------------------------------
 
+def resolve_plugin_action(action_name: str, plugin_host: Any | None) -> dict[str, Any] | None:
+    """按宿主安装元数据解析点号插件动作的完整 ID。
+
+    插件 ID 本身可含点号（如 `com.example.hostfixture`），不能
+    `split(".", 2)`；用最长的 `plugin.{id}.` 前缀匹配。
+    """
+    if plugin_host is None:
+        return None
+    try:
+        installed = plugin_host.list_installed()
+    except Exception:  # noqa: BLE001
+        return None
+    candidates = [row for row in installed
+                  if action_name.startswith(f"plugin.{row.get('plugin_id')}.")]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda row: len(str(row.get("plugin_id") or "")))
+
+
+def _confirmation_binding(task: dict[str, Any]) -> dict[str, Any] | None:
+    """触发时绑定高影响动作的目标/版本（不保存正文）。"""
+    from src.agent.confirmations import CONFIRMABLE_ACTIONS
+    from src.agent.workspace import WorkspaceError, get_workspace
+
+    name = str(task.get("action") or "")
+    args = task.get("args") or {}
+    if name == "exec_terminal":
+        return {"kind": "command", "action": name,
+                "command": str(args.get("command") or "")[:200]}
+    if name not in CONFIRMABLE_ACTIONS:
+        return None
+    path = args.get("path")
+    if not isinstance(path, str) or not path.strip():
+        return {"kind": "file", "action": name, "error": "缺少目标路径"}
+    try:
+        workspace = get_workspace()
+        target = workspace.resolve(path)
+        relative = workspace.relative(target)
+        exists = target.exists()
+        revision = workspace.read(relative)["revision"] if exists else None
+    except (WorkspaceError, OSError):
+        return {"kind": "file", "action": name, "error": "无法读取目标版本"}
+    if name == "write_file":
+        summary = f"写入 {len(str(args.get('content') or ''))} 字符"
+    elif name == "edit_file":
+        summary = "文本替换"
+    else:
+        summary = "删除文件"
+    return {"kind": "file", "action": name, "path": relative,
+            "target_exists": exists, "expected_revision": revision,
+            "summary": summary}
+
+
 def default_runner(task: dict[str, Any], fire_key: str, *,
                    run_store: RunStore | None = None,
                    plugin_host: Any | None = None,
                    authorization_check: Callable[[str, str], bool] | None = None,
-                   confirmed: bool = False) -> tuple[str, str | None, str | None]:
+                   confirmed: bool = False,
+                   confirmation: dict[str, Any] | None = None) -> tuple[str, str | None, str | None]:
     """只自动运行明确定义的低影响内置动作。
 
     confirmed=True 表示用户在待确认入口刚刚确认了这次触发（人在场），
@@ -675,6 +793,13 @@ def default_runner(task: dict[str, Any], fire_key: str, *,
     # 如实暴露给工作台，而不是静默跳过。
     if action.mutates and not confirmed:
         return "waiting_confirmation", None, "变更类动作需人在场确认，已等待"
+    # 文件变更确认必须绑定触发时用户看到的目标/版本；缺失或目标已变化
+    # 时不执行（复用 TASK-020 的批准版本写入语义）。
+    from src.agent.confirmations import CONFIRMABLE_ACTIONS
+    if confirmed and action.name in CONFIRMABLE_ACTIONS:
+        if (not confirmation or confirmation.get("kind") != "file"
+                or confirmation.get("error") or not confirmation.get("path")):
+            return "skipped", None, "确认目标版本未绑定，拒绝执行"
     # 触发时权限复查（TASK-031 复审）：无人值守运行前检查授权；撤销后
     # 立即拒绝。confirmed=True 表示用户刚在待确认入口亲自确认本次执行。
     if not confirmed and authorization_check is not None and not authorization_check(
@@ -710,7 +835,7 @@ def default_runner(task: dict[str, Any], fire_key: str, *,
         if not store.mark_running(task["user_id"], run_id):
             return "needs_review", run_id, "运行状态已变化"
         try:
-            ok, _, error = _dispatch(task)
+            ok, _, error = _dispatch(task, confirmation=confirmation, run_id=run_id, fire_key=fire_key)
         except Exception:  # noqa: BLE001 —— 仅记录稳定错误码，不保存动作正文
             ok, error = False, "scheduler_dispatch_error"
         status = "completed" if ok else "failed"
@@ -739,16 +864,10 @@ def _plugin_binding_error(task: dict[str, Any], plugin_host: Any | None) -> tupl
         return None, False
     if plugin_host is None:
         return "插件宿主未接入，无法复查版本", False
-    parts = action_name.split(".", 2)
-    if len(parts) < 3:
-        return "插件动作名无效", False
-    plugin_id = parts[1]
-    try:
-        installed = plugin_host.list_installed()
-    except Exception:  # noqa: BLE001 —— 宿主异常按不可用处理
-        return "插件状态不可用，拒绝执行", False
-    row = next((p for p in installed if p.get("plugin_id") == plugin_id), None)
-    if row is None or not row.get("enabled") or not row.get("executable"):
+    row = resolve_plugin_action(action_name, plugin_host)
+    if row is None:
+        return "插件动作未注册或插件未安装", False
+    if not row.get("enabled") or not row.get("executable"):
         return "插件未安装、已停用或不可执行", False
     bound = str(task.get("action_version") or "")
     current = str(row.get("version") or "")
@@ -759,13 +878,29 @@ def _plugin_binding_error(task: dict[str, Any], plugin_host: Any | None) -> tupl
     return None, False
 
 
-def _dispatch(task: dict[str, Any]):
+def _dispatch(task: dict[str, Any], *, confirmation: dict[str, Any] | None = None,
+              run_id: str | None = None, fire_key: str | None = None):
     """经统一动作目录执行（TASK-021）。"""
     from src.agent.actions import ActionContext, dispatch_action
+    from src.agent.confirmations import ConfirmationRequest
 
+    confirm_callback = None
+    if confirmation and confirmation.get("kind") == "file" and not confirmation.get("error"):
+        bound = ConfirmationRequest(
+            confirm_id="sched-" + uuid.uuid4().hex[:12],
+            run_id=run_id or "",
+            tool_call_id=fire_key or "",
+            action=str(confirmation.get("action") or task["action"]),
+            path=str(confirmation["path"]),
+            target_exists=bool(confirmation.get("target_exists")),
+            expected_revision=confirmation.get("expected_revision"),
+            summary=str(confirmation.get("summary") or ""),
+        )
+        confirm_callback = lambda _name, _kwargs: bound
     ctx = ActionContext(
         tools_enabled=os.getenv("AGENT_ENABLE_TOOLS", "0") == "1",
         exec_enabled=os.getenv("AGENT_ENABLE_EXEC_TOOL", "0") == "1",
         web_enabled=os.getenv("AGENT_ENABLE_WEB_TOOL", "0") == "1",
+        confirm_file_change=confirm_callback,
     )
     return dispatch_action(task["action"], task["args"], ctx)
