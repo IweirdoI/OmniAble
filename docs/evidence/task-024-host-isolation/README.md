@@ -55,6 +55,6 @@
 ## 验证结果
 
 - 专项：`tests/test_windows_sandbox.py` 6 项、`tests/test_plugin_host.py` 24 项通过。
-- 全量：`1146 passed, 6 skipped`（Windows，memory/hash）。
+- 全量：`1148 passed, 6 skipped`（Windows，memory/hash）。
 - 剩余边界：AppContainer 依赖 Windows 用户态 API（Win8+）；首次运行需准备
   隔离运行时（本机约 1 秒）；网络阻断为“无出站能力”，不是流量审计。
