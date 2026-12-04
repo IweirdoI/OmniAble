@@ -185,6 +185,24 @@ def test_api_reports_unavailable_engine_as_503():
         voice_api.engine = original
 
 
+def test_capabilities_rejects_a_host_without_chinese_voice():
+    class NoChinese(FakeEngine):
+        def voices(self):
+            return [{"name": "English", "culture": "en-US", "enabled": True}]
+
+    original = voice_api.engine
+    voice_api.engine = NoChinese()
+    try:
+        app = FastAPI()
+        app.include_router(voice_api.router)
+        response = TestClient(app).get("/voice/capabilities")
+        assert response.status_code == 200
+        assert response.json()["available"] is False
+        assert "中文" in response.json()["reason"]
+    finally:
+        voice_api.engine = original
+
+
 @pytest.mark.skipif(platform.system() != "Windows", reason="Windows SAPI only")
 def test_real_windows_sapi_round_trip_with_synthetic_audio():
     engine = SapiEngine()

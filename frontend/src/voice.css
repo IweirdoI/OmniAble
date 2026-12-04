@@ -97,6 +97,43 @@
   background: #fff7e8;
 }
 
+.voice-task-draft {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--line, #c8d2dc);
+  border-radius: 10px;
+  background: #f8fbfd;
+  display: grid;
+  gap: 6px;
+}
+
+.voice-task-draft header {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.voice-task-draft header span {
+  color: var(--muted, #5d6b78);
+  font-size: 0.82rem;
+}
+
+.voice-task-draft input,
+.voice-task-draft textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 9px;
+  border: 1px solid var(--line, #c8d2dc);
+  border-radius: 7px;
+  font: inherit;
+}
+
+.voice-task-status {
+  margin: 3px 0 0;
+  color: var(--muted, #5d6b78);
+  font-size: 0.86rem;
+}
+
 .voice-choices {
   display: flex;
   flex-wrap: wrap;

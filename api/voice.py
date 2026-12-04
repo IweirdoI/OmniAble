@@ -66,8 +66,28 @@ def _map_voice_error(error: Exception) -> HTTPException:
 
 @router.get("/capabilities")
 def voice_capabilities() -> dict[str, Any]:
-    """返回本机离线语音引擎状态；不可用时也返回 200 和原因，便于前端降级。"""
-    return engine.capabilities()
+    """返回本机离线语音引擎状态；不可用时也返回 200 和原因，便于前端降级。
+
+    可用性不仅看 Windows/PowerShell，还检查是否安装了中文 SAPI voice；没有中文
+    voice 时提前返回不可用，避免合成阶段才失败。
+    """
+    capabilities = engine.capabilities()
+    if capabilities.get("available"):
+        try:
+            voices = engine.voices()
+        except (VoiceInputError, VoiceUnavailable, VoiceEngineError) as error:
+            capabilities = {**capabilities, "available": False,
+                            "reason": f"无法读取 SAPI 语音：{error}"}
+        else:
+            chinese = [item for item in voices
+                       if str(item.get("culture", "")).lower().startswith("zh-cn")
+                       and item.get("enabled", True)]
+            if not chinese:
+                capabilities = {**capabilities, "available": False,
+                                "reason": "未安装可用的中文 SAPI 语音。"}
+            else:
+                capabilities = {**capabilities, "chineseVoice": chinese[0].get("name")}
+    return capabilities
 
 
 @router.get("/voices")

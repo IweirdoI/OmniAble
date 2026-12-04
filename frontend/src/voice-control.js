@@ -27,6 +27,7 @@ export const VOICE_ACTIONS = {
   OPEN_PROJECT: 'ui.open_project',
   OPEN_PALETTE: 'ui.open_palette',
   FILL_CHAT: 'ui.fill_chat',
+  NEW_TASK: 'ui.voice_task_new',
 }
 
 const PUNCTUATION = /[\s，。！？、；：“”‘’（）【】《》,!?;:"'()\[\]{}<>]/g
@@ -73,6 +74,10 @@ const COMMANDS = [
   {
     intent: 'open_palette', action: VOICE_ACTIONS.OPEN_PALETTE, label: '打开命令面板',
     patterns: [/^(打开|显示)(命令面板|命令)$/],
+  },
+  {
+    intent: 'new_task', action: VOICE_ACTIONS.NEW_TASK, label: '新建任务',
+    patterns: [/^(新建|创建|发起)(语音)?任务$/],
   },
   {
     intent: 'correct', action: VOICE_ACTIONS.CORRECT, label: '更正',

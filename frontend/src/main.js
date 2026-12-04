@@ -187,6 +187,9 @@ createApp({
     const onVoiceReview = () => {
       tell('请打开对应任务详情，使用“我已核对”处理结果未知的步骤。')
     }
+    const onVoiceTaskCreated = async (task) => {
+      tell(`语音任务已创建：${task?.id || '任务'}。可继续校对、停止，或关闭面板后到任务工作台查看。`)
+    }
     const openMenu = async () => {
       menuOpen.value = true
       await nextTick()
@@ -1494,7 +1497,7 @@ createApp({
       runTaskStep, confirmTaskStep, reviewTaskStep, suspendTask, resumeTask, runAllTask, hasRunnableSteps,
       takeoverTask, saveTaskDraft, taskStatusLabel,
       voiceOpen, openVoice, onVoiceCommand, onVoiceDictation, onVoiceStopExecution,
-      onVoiceConfirm, onVoiceReview,
+      onVoiceConfirm, onVoiceReview, onVoiceTaskCreated,
     }
   },
   template: `
@@ -1541,9 +1544,9 @@ createApp({
         <div class="menu-backdrop" v-if="menuOpen" @click="closeMenu" aria-hidden="true"></div>
       </header>
 
-      <VoicePanel v-if="voiceOpen" :live="live" :on-confirm="onVoiceConfirm"
+      <VoicePanel v-if="voiceOpen" :live="live" :user="user" :on-confirm="onVoiceConfirm"
         @close="voiceOpen = false" @command="onVoiceCommand" @dictation="onVoiceDictation"
-        @stop-execution="onVoiceStopExecution" @review="onVoiceReview" />
+        @stop-execution="onVoiceStopExecution" @review="onVoiceReview" @task-created="onVoiceTaskCreated" />
 
       <nav class="activity-rail" aria-label="辅助面板快捷入口">
         <button v-for="tab in dockTabs" :key="tab.id" type="button" :data-testid="'activity-' + tab.id"

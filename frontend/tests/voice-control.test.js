@@ -10,7 +10,9 @@ import {
 } from '../src/voice-control.js'
 
 test('separates commands from dictation and strips the wake word', () => {
+  assert.equal(parseVoiceTranscript('停止播报').intent, 'stop_speaking')
   assert.equal(parseVoiceTranscript('打开任务').action, VOICE_ACTIONS.OPEN_TASKS)
+  assert.equal(parseVoiceTranscript('新建任务').action, VOICE_ACTIONS.NEW_TASK)
   assert.equal(parseVoiceTranscript('停止播报').intent, 'stop_speaking')
   assert.equal(parseVoiceTranscript('停止执行').intent, 'stop_execution')
   const dictated = parseVoiceTranscript('把客户名称改为蓝色收纳盒')

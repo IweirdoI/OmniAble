@@ -13,9 +13,10 @@ export default {
   name: 'VoicePanel',
   props: {
     live: { type: Boolean, default: false },
+    user: { type: String, default: '' },
     onConfirm: { type: Function, default: null },
   },
-  emits: ['close', 'command', 'stop-execution', 'dictation', 'review'],
+  emits: ['close', 'command', 'stop-execution', 'dictation', 'review', 'task-created'],
   setup(props, { emit }) {
     const state = reactive({
       state: 'idle', listening: false, handsFree: false, transcript: '', subtitle: '',
@@ -28,6 +29,9 @@ export default {
     const recording = ref(false)
     const processing = ref(false)
     const closeButton = ref(null)
+    const taskDraft = reactive({
+      active: false, goal: '', text: '', status: 'idle', task: null, error: '',
+    })
     let stream = null
     let recorder = null
     let chunks = []
@@ -40,28 +44,128 @@ export default {
     let vadSilenceAt = null
     let closed = false
 
+    function resetTaskDraft() {
+      taskDraft.active = false
+      taskDraft.goal = ''
+      taskDraft.text = ''
+      taskDraft.status = 'idle'
+      taskDraft.task = null
+      taskDraft.error = ''
+    }
+
+    function startTaskDraft() {
+      resetTaskDraft()
+      taskDraft.active = true
+      notice.value = '语音任务草稿已打开：先说目标，再说补充资料，最后说“校对”和“确认”。'
+      return { ok: true }
+    }
+
+    function fillTaskDraft(value) {
+      const text = String(value || '').trim()
+      if (!text) return { ok: false, error: '没有可写入的任务文本。' }
+      if (!taskDraft.active) {
+        resetTaskDraft()
+        taskDraft.active = true
+      }
+      if (!taskDraft.goal) taskDraft.goal = text
+      else taskDraft.text = taskDraft.text ? `${taskDraft.text}\n${text}` : text
+      notice.value = taskDraft.goal
+        ? `任务目标：${taskDraft.goal}。说“校对”核对，说“确认”创建。`
+        : '请继续说明任务目标。'
+      return { ok: true }
+    }
+
+    function reviewTaskDraft() {
+      if (!taskDraft.goal) return { ok: false, error: '还没有任务目标，无法校对。' }
+      notice.value = `校对：目标「${taskDraft.goal}」；资料「${taskDraft.text || '未填写'}」。确认后才会创建任务。`
+      return { ok: true, goal: taskDraft.goal, text: taskDraft.text }
+    }
+
+    async function createVoiceTask() {
+      if (!props.live) return { ok: false, error: '未连接 API，无法创建任务。' }
+      if (!props.user) return { ok: false, error: '缺少当前用户，无法创建任务。' }
+      if (!taskDraft.goal) return { ok: false, error: '还没有任务目标，无法确认。' }
+      taskDraft.status = 'creating'
+      taskDraft.error = ''
+      try {
+        const data = await requestApi('/agent/tasks', {
+          method: 'POST',
+          body: JSON.stringify({
+            user_id: props.user,
+            kind: 'life_schedule',
+            goal: taskDraft.goal,
+            mode: 'step',
+            payload: taskDraft.text ? { text: taskDraft.text } : {},
+            scope: [],
+          }),
+        })
+        if (!data?.task?.id) throw new Error('任务创建响应缺少 id。')
+        taskDraft.task = data.task
+        taskDraft.status = 'created'
+        taskDraft.active = false
+        notice.value = `任务已创建：${data.task.id}。可在任务工作台继续校对或执行。`
+        emit('task-created', data.task)
+        return { ok: true, task: data.task }
+      } catch (error) {
+        taskDraft.status = 'error'
+        taskDraft.error = error.message
+        notice.value = `任务创建失败：${error.message}`
+        return { ok: false, error: error.message }
+      }
+    }
+
+    async function stopVoiceTask() {
+      if (taskDraft.active) {
+        const hadGoal = Boolean(taskDraft.goal)
+        resetTaskDraft()
+        notice.value = hadGoal ? '已取消语音任务草稿，未创建任何任务。' : '语音任务草稿已关闭。'
+        return { ok: true, cancelled: true }
+      }
+      if (taskDraft.task?.id && taskDraft.status === 'created') {
+        try {
+          await requestApi(`/agent/tasks/${encodeURIComponent(props.user)}/${encodeURIComponent(taskDraft.task.id)}/suspend`, { method: 'POST' })
+          taskDraft.status = 'suspended'
+          notice.value = `任务 ${taskDraft.task.id} 已暂停；已创建的计划不会自动重发。`
+          return { ok: true, suspended: true }
+        } catch (error) {
+          notice.value = `暂停任务失败：${error.message}`
+          return { ok: false, error: error.message }
+        }
+      }
+      emit('stop-execution')
+      return { ok: true, delegated: true }
+    }
+
     const actionHandlers = {
+      [VOICE_ACTIONS.NEW_TASK]: async () => startTaskDraft(),
       [VOICE_ACTIONS.FILL_CHAT]: async ({ value }) => {
+        if (taskDraft.active) return fillTaskDraft(value)
         textFallback.value = value
         emit('dictation', value)
         return { ok: true }
       },
       [VOICE_ACTIONS.CORRECT]: async ({ value }) => {
+        if (taskDraft.active) return fillTaskDraft(value)
         textFallback.value = value
         emit('dictation', value)
         return { ok: true }
       },
-      [VOICE_ACTIONS.STOP_EXECUTION]: async () => {
-        emit('stop-execution')
-        return { ok: true }
-      },
+      [VOICE_ACTIONS.STOP_EXECUTION]: async () => stopVoiceTask(),
       [VOICE_ACTIONS.OPEN_TASKS]: async () => { emit('command', 'open_tasks'); return { ok: true } },
       [VOICE_ACTIONS.OPEN_PROJECT]: async () => { emit('command', 'open_project'); return { ok: true } },
       [VOICE_ACTIONS.OPEN_PALETTE]: async () => { emit('command', 'open_palette'); return { ok: true } },
-      [VOICE_ACTIONS.REVIEW]: async () => { emit('review'); return { ok: true } },
+      [VOICE_ACTIONS.REVIEW]: async () => {
+        if (taskDraft.active || taskDraft.goal) return reviewTaskDraft()
+        emit('review')
+        return { ok: true }
+      },
       [VOICE_ACTIONS.SET_RATE]: async () => ({ ok: true }),
+      [VOICE_ACTIONS.CONFIRM]: async () => {
+        if (taskDraft.active || taskDraft.goal) return createVoiceTask()
+        if (props.onConfirm) return props.onConfirm()
+        return { ok: false, error: '没有待确认的外发或任务动作。' }
+      },
     }
-    if (props.onConfirm) actionHandlers[VOICE_ACTIONS.CONFIRM] = props.onConfirm
     const registry = createVoiceActionRegistry(actionHandlers)
 
     const session = createVoiceSession({
@@ -275,6 +379,21 @@ export default {
       notice.value = result.ok ? '已确认并交给已注册动作。' : (result.error || '没有待确认动作。')
     }
 
+    async function confirmTask() {
+      processing.value = true
+      try {
+        await createVoiceTask()
+        sync()
+      } finally {
+        processing.value = false
+      }
+    }
+
+    function cancelTask() {
+      resetTaskDraft()
+      notice.value = '已取消语音任务草稿，未创建任何任务。'
+    }
+
     async function choose(index) {
       const result = await session.choose(index)
       sync()
@@ -328,8 +447,9 @@ export default {
     })
 
     return {
-      state, notice, capability, recording, processing, textFallback, closeButton,
+      state, notice, capability, recording, processing, textFallback, closeButton, taskDraft,
       startMic, stopMic, submitText, stopExecution, stopSpeaking, confirm, choose,
+      reviewTaskDraft, confirmTask, cancelTask,
       changeRate, markFalseTrigger, close, commands: VOICE_COMMAND_PHRASES,
       hasChoices: () => state.choices.length > 0,
     }
@@ -356,6 +476,25 @@ export default {
         <section class="voice-subtitle" aria-live="polite" aria-atomic="true" data-testid="voice-subtitle">
           <span class="voice-label">字幕</span>
           <p>{{ state.subtitle || '等待语音或文字输入…' }}</p>
+        </section>
+
+        <section v-if="taskDraft.active || taskDraft.goal || taskDraft.task" class="voice-task-draft" data-testid="voice-task-draft">
+          <header>
+            <b>语音任务草稿</b>
+            <span>{{ taskDraft.status === 'created' ? '已创建' : taskDraft.status === 'suspended' ? '已暂停' : taskDraft.status === 'creating' ? '创建中' : '未提交' }}</span>
+          </header>
+          <label for="voice-task-goal">任务目标（可编辑）</label>
+          <input id="voice-task-goal" data-testid="voice-task-goal" v-model="taskDraft.goal" :disabled="taskDraft.status === 'creating' || taskDraft.status === 'created'" />
+          <label for="voice-task-text">补充资料（可编辑）</label>
+          <textarea id="voice-task-text" data-testid="voice-task-text" v-model="taskDraft.text" rows="2" :disabled="taskDraft.status === 'creating' || taskDraft.status === 'created'"></textarea>
+          <p class="voice-task-status" role="status" data-testid="voice-task-status">
+            {{ taskDraft.status === 'created' ? '任务已创建：' + taskDraft.task.id + '；说“停止执行”可暂停。' : taskDraft.status === 'suspended' ? '任务已暂停：' + taskDraft.task.id + '。' : '确认前不会创建任务或写入业务记录。' }}
+          </p>
+          <div class="voice-actions">
+            <button class="ghost-button" type="button" data-testid="voice-task-review" :disabled="taskDraft.status === 'creating' || !taskDraft.goal" @click="reviewTaskDraft">校对</button>
+            <button class="secondary-button" type="button" data-testid="voice-task-confirm" :disabled="taskDraft.status === 'creating' || taskDraft.status === 'created' || !taskDraft.goal" @click="confirmTask">确认创建</button>
+            <button class="text-button" type="button" data-testid="voice-task-cancel" @click="cancelTask">取消草稿</button>
+          </div>
         </section>
 
         <div v-if="state.pendingConfirmation" class="voice-confirm" role="alert">

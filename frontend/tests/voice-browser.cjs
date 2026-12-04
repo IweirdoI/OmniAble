@@ -48,6 +48,44 @@ const waitConnected = (page) => page.waitForFunction(() =>
     assert.match(draft, /蓝色收纳盒/, '听写应进入可编辑输入框')
     check('dictation stays in the editable text path')
 
+    // 3b) Complete voice business draft: new task → fill → review → confirm → real task API.
+    await page.getByTestId('voice-open').click()
+    await page.waitForSelector('[data-testid=voice-panel]')
+    await page.getByTestId('voice-text-fallback').fill('新建任务')
+    await page.getByTestId('voice-text-submit').click()
+    await page.waitForSelector('[data-testid=voice-task-draft]')
+    await page.getByTestId('voice-text-fallback').fill('整理本周日程')
+    await page.getByTestId('voice-text-submit').click()
+    await page.waitForFunction(() =>
+      document.querySelector('[data-testid=voice-task-goal]')?.value === '整理本周日程')
+    await page.getByTestId('voice-text-fallback').fill('填写补充资料：周三复诊')
+    await page.getByTestId('voice-text-submit').click()
+    await page.getByTestId('voice-text-fallback').fill('校对')
+    await page.getByTestId('voice-text-submit').click()
+    await page.waitForFunction(() =>
+      document.querySelector('[data-testid=voice-notice]')?.textContent.includes('校对'))
+    await page.getByTestId('voice-text-fallback').fill('确认')
+    await page.getByTestId('voice-text-submit').click()
+    await page.waitForSelector('[data-testid=voice-confirm]')
+    await page.getByTestId('voice-text-fallback').fill('确认')
+    await page.getByTestId('voice-text-submit').click()
+    await page.waitForFunction(() =>
+      document.querySelector('[data-testid=voice-task-status]')?.textContent.includes('任务已创建'))
+    await page.getByTestId('voice-text-fallback').fill('停止执行')
+    await page.getByTestId('voice-text-submit').click()
+    await page.waitForFunction(() =>
+      document.querySelector('[data-testid=voice-task-status]')?.textContent.includes('任务已暂停'))
+    const created = await page.evaluate(async (user) => {
+      const response = await fetch(`/api/agent/tasks/${encodeURIComponent(user)}?offset=0&limit=50`)
+      return { ok: response.ok, body: await response.json() }
+    }, USER)
+    assert.equal(created.ok, true)
+    const tasks = created.body.items || []
+    assert.ok(tasks.some(item => item.goal === '整理本周日程' && item.status === 'suspended'),
+      '语音创建后应能通过停止执行暂停真实任务')
+    await page.getByTestId('voice-close').click()
+    check('voice creates and suspends a real task only after review and double confirmation')
+
     // 4) Rate and metrics are visible; stop execution has an explicit status.
     await page.getByTestId('voice-open').click()
     await page.waitForSelector('[data-testid=voice-panel]')
