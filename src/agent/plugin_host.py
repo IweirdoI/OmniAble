@@ -281,6 +281,7 @@ class PluginHost:
         if allow_trusted_python and allow_trusted_stdio:
             raise ValueError("开发执行后端只能显式选择一个。")
         root = Path(project_root) if project_root else Path.cwd()
+        self.project_root = root
         configured_plugins = plugins_dir or os.getenv("OS_AGENT_PLUGINS_DIR")
         if configured_plugins:
             self.plugins_dir = Path(configured_plugins)
@@ -831,24 +832,38 @@ class PluginHost:
             "plugin_dir": str(plugin_dir.resolve()),
         }
         runner = Path(__file__).resolve().parent / "plugin_runner.py"
+        job_handle = None
         try:
-            # Windows 先绑定 Job，再把样例代码发送给工作进程。
-            process = subprocess.Popen(
-                [sys.executable, "-I", str(runner)],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                cwd=str(plugin_dir),
-            )
-        except OSError as exc:
-            return False, f"插件进程启动失败：{exc}"
-        restrict_note, job_handle = _apply_windows_job_restrictions(process)
-        # OS 限制降级/生效均落审计（复核项：降级不得仅 pass）
+            if sys.platform == "win32":
+                # TASK-024 复审：Windows 必须走 AppContainer + Job 宿主级
+                # 隔离；建立失败时拒绝执行，不降级为纯 Python 约束。
+                from src.agent.windows_sandbox import get_sandbox
+                sandbox = get_sandbox(project_root=self.project_root)
+                sandbox.grant_read(plugin_dir, recursive=True)
+                sandbox.grant_read(runner)
+                process = sandbox.spawn(
+                    sandbox.desktop_command(runner), cwd=plugin_dir,
+                    timeout=timeout or self.runner_timeout)
+                self._audit("job_restrict", plugin_id, version=row["version"],
+                            ok=True, detail="appcontainer+job(active=1,ui=0xbe)")
+            else:
+                # 非 Windows 保持既有工作进程约束（Linux CI 回归）。
+                process = subprocess.Popen(
+                    [sys.executable, "-I", str(runner)],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    cwd=str(plugin_dir),
+                )
+                restrict_note, job_handle = _apply_windows_job_restrictions(process)
+                # OS 限制降级/生效均落审计（复核项：降级不得仅 pass）
+                self._audit("job_restrict", plugin_id, version=row["version"],
+                            ok=restrict_note is None, detail=restrict_note)
+        except Exception as exc:  # noqa: BLE001 —— 隔离不可用即拒绝执行
+            self._audit("job_restrict", plugin_id, version=row["version"],
+                        ok=False, detail=f"{type(exc).__name__}: {exc}"[:200])
+            return False, f"宿主级隔离不可用，拒绝执行插件：{exc}"
         stderr_tail = ""
         try:
-            self._audit("job_restrict", plugin_id, version=row["version"],
-                        ok=restrict_note is None, detail=restrict_note)
-            if sys.platform == "win32" and not job_handle:
-                return False, f"插件工作进程保护未生效：{restrict_note or '无法绑定 Windows Job'}"
             raw, _err = process.communicate(
                 input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
                 timeout=timeout or self.runner_timeout)
@@ -863,6 +878,9 @@ class PluginHost:
             if process.poll() is None:
                 process.kill()
             process.communicate()
+            close = getattr(process, "close", None)
+            if close is not None:
+                close()
         stderr_tail = (_err or b"")[-400:].decode("utf-8", errors="replace")
         raw = raw[:MAX_OUTPUT_BYTES]
         try:

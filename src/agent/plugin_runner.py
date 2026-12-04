@@ -20,12 +20,16 @@ from pathlib import Path
 
 
 def _install_restrictions(plugin_dir: Path) -> None:
-    root = plugin_dir.resolve()
+    # AppContainer 令牌可能无权解析插件目录的父目录，Path.resolve() 会
+    # 保留 ".."，使 is_relative_to 的字符串前缀判断误判为目录内。这里用
+    # abspath+normpath 做纯字符串归一化（不访问父目录）；真正的越界读取
+    # 仍由 AppContainer 内核拒绝，两层都不放行。
+    root = Path(os.path.abspath(str(plugin_dir)))
     real_open = builtins.open
 
     def guarded_open(file, mode="r", *args, **kwargs):
         try:
-            target = Path(file).resolve()
+            target = Path(os.path.abspath(os.fspath(file)))
         except (TypeError, ValueError, OSError):
             raise PermissionError(f"插件仅可访问自身目录内的文件：{file!r}")
         if not target.is_relative_to(root):

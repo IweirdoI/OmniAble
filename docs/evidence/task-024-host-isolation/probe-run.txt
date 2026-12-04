@@ -1,0 +1,64 @@
+install_scan: {'refused': True, 'detail': '宿主侧强制：payload 含禁用 API——main.py:4 import socket；main.py:11 import subprocess'}
+echo_probe: True probe-alive
+file_probe: False 越界读取被拒绝：../outside_secret.txt
+rewrite_probe: {'net_import_rewritten': True, 'lines': ["raise PermissionError('插件 import socket 被宿主拒绝（未授权能力）。')", "raise PermissionError('插件 import subprocess 被宿主拒绝（未授权能力）。')"], 'socket_import_executable': False}
+kernel_readback: {'limit_flags': '0x2000', 'ui': '0xbe', 'kill_on_close_set': True}
+host_level: {"process_rc": 0, "baseline_alive": true, "file": "DENIED:PermissionError", "network": "DENIED:PermissionError", "child": "DENIED:OSError", "write": "DENIED:PermissionError", "stderr": "", "kernel_readback": {"limit_flags": "0x2008", "active_limit": 1, "ui": "0xbe", "kill_on_close": true, "active_process_blocked": true}}
+
+evidence: C:\Users\HXF\AppData\Local\Temp\task024-probe-2fqf4nsb\task024-isolation-evidence.json
+{
+  "generated_at": "2026-12-04T12:04:26",
+  "host": "windows",
+  "python": "3.12.10",
+  "install_scan": {
+    "refused": true,
+    "detail": "宿主侧强制：payload 含禁用 API——main.py:4 import socket；main.py:11 import subprocess"
+  },
+  "install_clean": {
+    "ok": true,
+    "plugin_id": "com.example.hostfixture"
+  },
+  "echo_probe": {
+    "ok": true,
+    "content": "probe-alive"
+  },
+  "file_probe": {
+    "ok": false,
+    "content": "越界读取被拒绝：../outside_secret.txt",
+    "blocked": true
+  },
+  "rewrite_probe": {
+    "net_import_rewritten": true,
+    "lines": [
+      "raise PermissionError('插件 import socket 被宿主拒绝（未授权能力）。')",
+      "raise PermissionError('插件 import subprocess 被宿主拒绝（未授权能力）。')"
+    ],
+    "socket_import_executable": false
+  },
+  "runtime_net_probe": {
+    "ok": false,
+    "error": "插件 import socket 被宿主拒绝（未授权能力）。",
+    "permission_denied": true
+  },
+  "kernel_readback": {
+    "limit_flags": "0x2000",
+    "ui": "0xbe",
+    "kill_on_close_set": true
+  },
+  "host_level": {
+    "process_rc": 0,
+    "baseline_alive": true,
+    "file": "DENIED:PermissionError",
+    "network": "DENIED:PermissionError",
+    "child": "DENIED:OSError",
+    "write": "DENIED:PermissionError",
+    "stderr": "",
+    "kernel_readback": {
+      "limit_flags": "0x2008",
+      "active_limit": 1,
+      "ui": "0xbe",
+      "kill_on_close": true,
+      "active_process_blocked": true
+    }
+  }
+}

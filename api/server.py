@@ -6,6 +6,7 @@ import asyncio
 import threading
 import json
 import os
+import sys
 import time
 from uuid import uuid4
 from collections import defaultdict, deque
@@ -66,8 +67,26 @@ def _load_plugin_trust():
     except PluginPackageError:
         return None
 
+def _plugin_execution_enabled() -> bool:
+    """TASK-024：仅在 Windows 宿主级隔离可用时开放插件执行。
+
+    非 Windows 保持关闭（Linux CI 的插件执行测试自行显式开启）；显式
+    关闭开关便于排障，不会把“隔离不可用”静默降级为 AST 约束。
+    """
+    if os.getenv("AGENT_DISABLE_PLUGIN_EXECUTION", "").strip() == "1":
+        return False
+    if sys.platform != "win32":
+        return False
+    try:
+        from src.agent.windows_sandbox import is_supported
+        return is_supported()
+    except Exception:  # noqa: BLE001
+        return False
+
+
 plugin_host = PluginHost(project_root=str(Path(__file__).resolve().parents[1]),
-                         trust_store=_load_plugin_trust())
+                         trust_store=_load_plugin_trust(),
+                         allow_trusted_python=_plugin_execution_enabled())
 # 通用任务（TASK-042 / Issue #62，DOC-002 契约）：任务/步骤/草稿持久化与
 # 执行门控；数据位置与状态机见 docs/AGENT_TASKS.md
 task_store = TaskStore(project_root=str(Path(__file__).resolve().parents[1]))

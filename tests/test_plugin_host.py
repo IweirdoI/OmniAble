@@ -172,6 +172,19 @@ def test_job_failure_does_not_send_plugin_code_to_worker(host, tmp_path, monkeyp
     from src.agent import plugin_host
 
     plugin_id = _install(host, tmp_path)["plugin_id"]
+    if sys.platform == "win32":
+        # Windows 走 AppContainer 启动器：隔离建立失败必须在发送代码前返回。
+        import src.agent.windows_sandbox as sandbox
+
+        def unavailable(**_kwargs):
+            raise RuntimeError("fixture job failure")
+
+        monkeypatch.setattr(sandbox, "get_sandbox", unavailable)
+        ok, message = host.run_action(plugin_id, "echo", {})
+        assert not ok and "fixture job failure" in message
+        audit = host.audit_log()[0]
+        assert audit["operation"] == "job_restrict" and audit["ok"] == 0
+        return
     worker = Mock()
     worker.poll.return_value = None
     monkeypatch.setattr(plugin_host.subprocess, "Popen", Mock(return_value=worker))
@@ -228,18 +241,23 @@ def test_same_sample_runs_via_chat_and_desktop(host, tmp_path, monkeypatch) -> N
     monkeypatch.setenv("AGENT_EXEC_CWD", str(tmp_path))
     import api.server as server
     from fastapi.testclient import TestClient
+    original_host = server.plugin_host
     server.plugin_host = host  # 桌面入口使用同一宿主实例
     # 桌面动作端点要求可信宿主令牌（TASK-021 合入版安全语义）
     monkeypatch.setattr(server, "_API_AUTH_TOKEN", "test-host-token")
-    with TestClient(server.app) as client:
-        client.headers["Authorization"] = "Bearer test-host-token"
-        listing = client.get("/workspace/actions").json()
-        assert "plugin.com.example.hostfixture.echo" in {
-            a["name"] for a in listing["actions"]}
-        resp = client.post("/workspace/actions/plugin.com.example.hostfixture.echo",
-                           json={"arguments": {"text": "桌面"}})
-        assert resp.status_code == 200
-        assert resp.json()["result"] == "桌面"
+    try:
+        with TestClient(server.app) as client:
+            client.headers["Authorization"] = "Bearer test-host-token"
+            listing = client.get("/workspace/actions").json()
+            assert "plugin.com.example.hostfixture.echo" in {
+                a["name"] for a in listing["actions"]}
+            resp = client.post("/workspace/actions/plugin.com.example.hostfixture.echo",
+                               json={"arguments": {"text": "桌面"}})
+            assert resp.status_code == 200
+            assert resp.json()["result"] == "桌面"
+    finally:
+        # 恢复宿主：后续测试仍应看到桌面宿主自己的（隔离执行）实例。
+        server.plugin_host = original_host
 
 
 def test_upgrade_failure_keeps_old_version(host, tmp_path) -> None:

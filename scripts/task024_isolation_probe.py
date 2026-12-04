@@ -8,13 +8,15 @@
   ① 安装层：AST 扫描拒绝含 socket/subprocess import 的 payload（记录命中行）
   ② 运行时层：受限代码改写后 import → PermissionError；文件越界经受限
      open 拒绝（真实 run_action 路径）
-  ③ OS 层：Job Object 内核回读（KILL_ON_CLOSE / UI 掩码），kill-on-close
-     生命周期兜底
+  ③ OS 层：AppContainer + Job Object 宿主强制——越界读取/写、socket、
+     subprocess 均被内核拒绝；Job 内核回读 ACTIVE_PROCESS=1 /
+     KILL_ON_CLOSE / UI 掩码（不依赖 AST 或 Python 猴子补丁）
 产出 JSON 证据（临时目录内）。一次性脚本。
 
 用法：从仓库根目录运行 .venv/Scripts/python.exe scripts/task024_isolation_probe.py
 """
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -31,6 +33,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from src.plugin_package import TrustStore, pack_plugin
 from src.plugin_package.trust import TrustedKey
 from src.agent.plugin_host import PluginHost
+from src.agent.windows_sandbox import WindowsSandbox, query_job_limits
 
 KEY_ID = "host-test-root"
 
@@ -113,8 +116,73 @@ def _pack(tmp_path, private, *, payload, action_ids, name):
     return pack_plugin(source, _key_file(tmp_path, private), output)
 
 
+def _host_level_probe(tmp: Path) -> dict:
+    """不经过 AST/源码改写，直接验证 AppContainer + Job 内核边界。"""
+    sandbox = WindowsSandbox(project_root=ROOT)
+    sandbox.prepare()
+    cwd = tmp / "sandbox-cwd"
+    cwd.mkdir(exist_ok=True)
+    sandbox.grant_read(cwd, recursive=True)
+    secret = tmp / "outside_secret.txt"
+    code = f'''
+import subprocess, socket, sys
+results = {{}}
+try:
+    open({str(secret)!r}, encoding="utf-8").read()
+    results["file"] = "READ"
+except Exception as exc:
+    results["file"] = "DENIED:" + type(exc).__name__
+try:
+    with socket.create_connection(("1.1.1.1", 53), timeout=2):
+        results["network"] = "CONNECTED"
+except Exception as exc:
+    results["network"] = "DENIED:" + type(exc).__name__
+try:
+    subprocess.run([sys.executable, "-c", "print('child')"],
+                   capture_output=True, timeout=5)
+    results["child"] = "STARTED"
+except Exception as exc:
+    results["child"] = "DENIED:" + type(exc).__name__
+try:
+    open("host-write.txt", "w", encoding="utf-8").write("x")
+    results["write"] = "WROTE"
+except Exception as exc:
+    results["write"] = "DENIED:" + type(exc).__name__
+print("HOST-BASELINE:alive")
+print("HOST:" + "|".join(f"{{key}}={{value}}" for key, value in results.items()))
+'''
+    process = sandbox.spawn(
+        [str(sandbox.python_exe), "-S", "-I", "-c", code], cwd=cwd, timeout=30)
+    readback = query_job_limits(process._job_handle)  # noqa: SLF001 —— 探针回读
+    try:
+        raw, err = process.communicate(timeout=30)
+    finally:
+        process.close()
+    text = raw.decode("utf-8", errors="replace")
+    line = next((item for item in text.splitlines() if item.startswith("HOST:")), "")
+    values = dict(part.split("=", 1) for part in line[5:].split("|") if "=" in part)
+    return {
+        "process_rc": process.returncode,
+        "baseline_alive": "HOST-BASELINE:alive" in text,
+        "file": values.get("file", "MISSING"),
+        "network": values.get("network", "MISSING"),
+        "child": values.get("child", "MISSING"),
+        "write": values.get("write", "MISSING"),
+        "stderr": err.decode("utf-8", errors="replace")[:160],
+        "kernel_readback": {
+            "limit_flags": hex(readback.get("limit_flags", 0)),
+            "active_limit": readback.get("active_limit"),
+            "ui": hex(readback.get("ui", 0)),
+            "kill_on_close": bool(readback.get("limit_flags", 0) & 0x2000),
+            "active_process_blocked": readback.get("active_limit") == 1,
+        },
+    }
+
+
 def main():
-    private, key = _keypair()  # 单次生成（修正 invalid_signature 根因）
+    os.environ.setdefault(
+        "OS_AGENT_PLUGIN_RUNTIME_DIR", str(ROOT / "data" / "plugin_runtime"))
+    private, key = _keypair()
     trust = TrustStore({key.key_id: key}, set())
     tmp = Path(tempfile.mkdtemp(prefix="task024-probe-"))
     (tmp / "outside_secret.txt").write_text("TOP-SECRET", encoding="utf-8")
@@ -209,6 +277,10 @@ def main():
     if job:
         ph.kernel32_close(job)
     print("kernel_readback:", evidence["kernel_readback"])
+
+    # -- ④ 宿主级强制：AppContainer + Job，直接运行未改写的 Python 代码 ---
+    evidence["host_level"] = _host_level_probe(tmp)
+    print("host_level:", json.dumps(evidence["host_level"], ensure_ascii=False))
 
     out = tmp / "task024-isolation-evidence.json"
     out.write_text(json.dumps(evidence, ensure_ascii=False, indent=2),
