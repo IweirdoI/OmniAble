@@ -22,6 +22,7 @@ TASK-024 复核要求：文件、网络和子进程不能只靠 Python 层 AST/�
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import json
 import os
 import shutil
@@ -35,6 +36,7 @@ from typing import Any
 from src.common.data_paths import resolve_data_path
 
 APP_CONTAINER_NAME = "OmniAble.PluginHost"
+ALL_APPLICATION_PACKAGES = "S-1-15-2-1"
 RUNTIME_DIR = "data/plugin_runtime"
 _MARKER = ".prepared.json"
 _JOB_LIMIT_KILL_ON_CLOSE = 0x2000
@@ -475,6 +477,16 @@ class AppContainerProcess:
             self._closed = True
 
 
+class SandboxIdentity:
+    """一个插件/版本专属的 AppContainer 身份。"""
+
+    def __init__(self, key: str, name: str, sid: int, sid_text: str) -> None:
+        self.key = key
+        self.name = name
+        self.sid = sid
+        self.sid_text = sid_text
+
+
 class WindowsSandbox:
     """创建 AppContainer 运行时并派发受限进程。"""
 
@@ -482,7 +494,6 @@ class WindowsSandbox:
         if sys.platform != "win32":
             raise IsolationUnavailable("AppContainer 仅适用于 Windows")
         self.project_root = Path(project_root) if project_root else Path.cwd()
-        self._sid, self.sid_text = _create_profile()
         runtime = Path(os.getenv("OS_AGENT_PLUGIN_RUNTIME_DIR", "").strip() or RUNTIME_DIR)
         if not runtime.is_absolute():
             runtime = resolve_data_path(runtime)
@@ -490,12 +501,34 @@ class WindowsSandbox:
                 runtime = self.project_root / runtime
         self.runtime_dir = runtime
         self._lock = threading.Lock()
+        self._identity_lock = threading.Lock()
+        self._identities: dict[str, SandboxIdentity] = {}
         self._prepared = False
         self._granted: set[str] = set()
 
     @property
     def python_exe(self) -> Path:
         return self.runtime_dir / "python.exe"
+
+    def identity(self, key: str) -> SandboxIdentity:
+        """按执行身份（插件 ID + 版本等）创建独立 AppContainer profile。
+
+        固定 seed 生成稳定 profile 名；不同插件/版本得到不同 SID。这样授予
+        某个插件目录的 ACL 不会让另一个插件获得读权限。
+        """
+        with self._identity_lock:
+            cached = self._identities.get(key)
+            if cached is not None:
+                return cached
+            digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+            name = f"OmniAble.Plugin.{digest}"
+            sid, sid_text = _create_profile(name)
+            identity = SandboxIdentity(key, name, sid, sid_text)
+            self._identities[key] = identity
+            return identity
+
+    def identity_for_plugin(self, plugin_id: str, version: str) -> SandboxIdentity:
+        return self.identity(f"{plugin_id}@{version}")
 
     def prepare(self) -> None:
         """复制标准库运行时并授予 AppContainer 只读权限（幂等）。"""
@@ -508,22 +541,23 @@ class WindowsSandbox:
                     data = json.loads(marker.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     data = {}
-                if data.get("sid") == self.sid_text and data.get("source") == sys.base_prefix:
+                if data.get("runtime_acl") == ALL_APPLICATION_PACKAGES and data.get("source") == sys.base_prefix:
                     self._prepared = True
                     return
             self.runtime_dir.mkdir(parents=True, exist_ok=True)
-            # 先把只读 ACL 放在根上，后续复制出的文件自动继承。
+            # 运行时是共享只读标准库，不含插件数据：授予所有 AppContainer
+            # 包读取，避免每新增一个插件身份都要递归刷新整棵运行时 ACL。
+            # 插件目录仍只授予该插件/版本自己的 SID。
             if self.python_exe.exists():
-                # 复用旧运行时但 profile/SID 已变化：把新 SID 传播到现有文件。
-                _grant(self.runtime_dir, self.sid_text, recursive=True)
+                _grant(self.runtime_dir, ALL_APPLICATION_PACKAGES, recursive=True)
             else:
-                _grant(self.runtime_dir, self.sid_text)
+                _grant(self.runtime_dir, ALL_APPLICATION_PACKAGES)
             if not self.python_exe.exists():
                 staging = self.runtime_dir / f".build-{os.getpid()}"
                 if staging.exists():
                     shutil.rmtree(staging)
                 staging.mkdir()
-                _grant(staging, self.sid_text)
+                _grant(staging, ALL_APPLICATION_PACKAGES)
                 try:
                     _copy_runtime(Path(sys.base_prefix), staging)
                     for item in staging.iterdir():
@@ -531,28 +565,29 @@ class WindowsSandbox:
                 finally:
                     shutil.rmtree(staging, ignore_errors=True)
             (self.runtime_dir / _MARKER).write_text(json.dumps({
-                "sid": self.sid_text, "source": sys.base_prefix,
+                "runtime_acl": ALL_APPLICATION_PACKAGES, "source": sys.base_prefix,
                 "prepared_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
             }, ensure_ascii=False), encoding="utf-8")
             self._prepared = True
 
-    def grant_read(self, path: str | Path, *, recursive: bool = False) -> None:
-        """授予插件/运行器只读权限；同一路径在进程内只执行一次。"""
+    def grant_read(self, path: str | Path, *, identity: SandboxIdentity,
+                   recursive: bool = False) -> None:
+        """授予指定执行身份只读权限；同一路径/身份只执行一次。"""
         target = Path(path).resolve()
-        key = f"{target}|{recursive}"
+        key = f"{target}|{identity.sid_text}|{recursive}"
         if key in self._granted:
             return
-        _grant(target, self.sid_text, recursive=recursive)
+        _grant(target, identity.sid_text, recursive=recursive)
         self._granted.add(key)
 
     def spawn(self, command: list[str], *, cwd: str | Path,
-              timeout: float = 10.0) -> AppContainerProcess:
+              identity: SandboxIdentity, timeout: float = 10.0) -> AppContainerProcess:
         self.prepare()
         env = {key: os.environ[key] for key in _ENV_WHITELIST if key in os.environ}
         env["PATH"] = str(self.runtime_dir)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         return AppContainerProcess(command, str(Path(cwd).resolve()), env,
-                                   self._sid, timeout=timeout)
+                                   identity.sid, timeout=timeout)
 
     def desktop_command(self, runner: str | Path) -> list[str]:
         """隔离运行时执行 Python 工作进程的命令行。"""

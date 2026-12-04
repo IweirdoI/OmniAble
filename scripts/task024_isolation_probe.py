@@ -120,9 +120,10 @@ def _host_level_probe(tmp: Path) -> dict:
     """不经过 AST/源码改写，直接验证 AppContainer + Job 内核边界。"""
     sandbox = WindowsSandbox(project_root=ROOT)
     sandbox.prepare()
+    identity = sandbox.identity("probe@1.0")
     cwd = tmp / "sandbox-cwd"
     cwd.mkdir(exist_ok=True)
-    sandbox.grant_read(cwd, recursive=True)
+    sandbox.grant_read(cwd, identity=identity, recursive=True)
     secret = tmp / "outside_secret.txt"
     code = f'''
 import subprocess, socket, sys
@@ -152,7 +153,8 @@ print("HOST-BASELINE:alive")
 print("HOST:" + "|".join(f"{{key}}={{value}}" for key, value in results.items()))
 '''
     process = sandbox.spawn(
-        [str(sandbox.python_exe), "-S", "-I", "-c", code], cwd=cwd, timeout=30)
+        [str(sandbox.python_exe), "-S", "-I", "-c", code], cwd=cwd,
+        identity=identity, timeout=30)
     readback = query_job_limits(process._job_handle)  # noqa: SLF001 —— 探针回读
     try:
         raw, err = process.communicate(timeout=30)
@@ -176,6 +178,69 @@ print("HOST:" + "|".join(f"{{key}}={{value}}" for key, value in results.items())
             "kill_on_close": bool(readback.get("limit_flags", 0) & 0x2000),
             "active_process_blocked": readback.get("active_limit") == 1,
         },
+    }
+
+
+def _plugin_isolation_probe(tmp: Path) -> dict:
+    """两个插件、同一插件两个版本：各自身份只能读自己的目录。"""
+    sandbox = WindowsSandbox(project_root=ROOT)
+    sandbox.prepare()
+
+    def make_dir(name: str, secret: str) -> Path:
+        path = tmp / name
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "secret.txt").write_text(secret, encoding="utf-8")
+        return path
+
+    def run(identity, own: Path, other: Path) -> dict:
+        sandbox.grant_read(own, identity=identity, recursive=True)
+        code = f'''
+results = {{}}
+for label, target in (("own", {str(own / "secret.txt")!r}),
+                      ("other", {str(other / "secret.txt")!r})):
+    try:
+        results[label] = open(target, encoding="utf-8").read()
+    except Exception as exc:
+        results[label] = "DENIED:" + type(exc).__name__
+print("ISO:" + "|".join(f"{{key}}={{value}}" for key, value in results.items()))
+'''
+        process = sandbox.spawn(
+            [str(sandbox.python_exe), "-S", "-I", "-c", code],
+            cwd=own, identity=identity, timeout=30)
+        try:
+            raw, _err = process.communicate(timeout=30)
+        finally:
+            process.close()
+        line = next((item for item in raw.decode("utf-8", errors="replace").splitlines()
+                     if item.startswith("ISO:")), "")
+        return dict(part.split("=", 1) for part in line[4:].split("|") if "=" in part)
+
+    alpha = make_dir("plugin-alpha", "ALPHA")
+    beta = make_dir("plugin-beta", "BETA")
+    alpha_id = sandbox.identity("com.example.alpha@1.0")
+    beta_id = sandbox.identity("com.example.beta@1.0")
+    alpha_result = run(alpha_id, alpha, beta)
+    beta_result = run(beta_id, beta, alpha)
+
+    multi_v1 = make_dir("multi-v1", "VERSION-ONE")
+    multi_v2 = make_dir("multi-v2", "VERSION-TWO")
+    v1_id = sandbox.identity("com.example.multi@1.0")
+    v2_id = sandbox.identity("com.example.multi@2.0")
+    v1_result = run(v1_id, multi_v1, multi_v2)
+    v2_result = run(v2_id, multi_v2, multi_v1)
+    return {
+        "identities_distinct": len({alpha_id.sid_text, beta_id.sid_text,
+                                    v1_id.sid_text, v2_id.sid_text}) == 4,
+        "alpha": alpha_result,
+        "beta": beta_result,
+        "multi_v1": v1_result,
+        "multi_v2": v2_result,
+        "two_plugins_isolated": (
+            alpha_result.get("own") == "ALPHA" and alpha_result.get("other", "").startswith("DENIED")
+            and beta_result.get("own") == "BETA" and beta_result.get("other", "").startswith("DENIED")),
+        "two_versions_isolated": (
+            v1_result.get("own") == "VERSION-ONE" and v1_result.get("other", "").startswith("DENIED")
+            and v2_result.get("own") == "VERSION-TWO" and v2_result.get("other", "").startswith("DENIED")),
     }
 
 
@@ -281,6 +346,8 @@ def main():
     # -- ④ 宿主级强制：AppContainer + Job，直接运行未改写的 Python 代码 ---
     evidence["host_level"] = _host_level_probe(tmp)
     print("host_level:", json.dumps(evidence["host_level"], ensure_ascii=False))
+    evidence["plugin_isolation"] = _plugin_isolation_probe(tmp)
+    print("plugin_isolation:", json.dumps(evidence["plugin_isolation"], ensure_ascii=False))
 
     out = tmp / "task024-isolation-evidence.json"
     out.write_text(json.dumps(evidence, ensure_ascii=False, indent=2),

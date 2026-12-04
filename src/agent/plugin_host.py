@@ -839,13 +839,15 @@ class PluginHost:
                 # 隔离；建立失败时拒绝执行，不降级为纯 Python 约束。
                 from src.agent.windows_sandbox import get_sandbox
                 sandbox = get_sandbox(project_root=self.project_root)
-                sandbox.grant_read(plugin_dir, recursive=True)
-                sandbox.grant_read(runner)
+                identity = sandbox.identity_for_plugin(plugin_id, str(row["version"]))
+                sandbox.grant_read(plugin_dir, identity=identity, recursive=True)
+                sandbox.grant_read(runner, identity=identity)
                 process = sandbox.spawn(
                     sandbox.desktop_command(runner), cwd=plugin_dir,
-                    timeout=timeout or self.runner_timeout)
+                    identity=identity, timeout=timeout or self.runner_timeout)
                 self._audit("job_restrict", plugin_id, version=row["version"],
-                            ok=True, detail="appcontainer+job(active=1,ui=0xbe)")
+                            ok=True,
+                            detail=f"appcontainer({identity.name})+job(active=1,ui=0xbe)")
             else:
                 # 非 Windows 保持既有工作进程约束（Linux CI 回归）。
                 process = subprocess.Popen(
