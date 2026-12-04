@@ -181,6 +181,15 @@
 .ws-browser-note a { color: var(--accent); white-space: nowrap; }
 .ws-browser iframe { flex: 1; width: 100%; min-height: 280px; border: 0; background: #fff; }
 
+.ws-action-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; }
+.ws-action-list button { border: 1px solid var(--border); border-radius: 8px; background: var(--panel-raised); color: var(--text); padding: 6px 10px; font-size: 12px; }
+.ws-action-list button.selected { border-color: var(--accent); background: rgba(88, 166, 255, .16); }
+.ws-action-form { display: grid; gap: 8px; margin: 8px 12px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-raised); }
+.ws-action-field { display: grid; gap: 4px; font-size: 12px; color: var(--faint); }
+.ws-action-field input[type="text"], .ws-action-field input[type="number"] { min-height: 32px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); }
+.ws-action-form textarea { font-family: ui-monospace, monospace; font-size: 12px; }
+.ws-action-result { margin: 8px 12px 12px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--muted); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; }
+
 @media (max-width: 680px) {
   .ws-files { grid-template-columns: minmax(112px, 27%) minmax(0, 1fr); }
   .ws-header { padding: 12px 14px 10px; }

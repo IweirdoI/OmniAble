@@ -1,5 +1,6 @@
-import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { diffKind, normalizeWebUrl, workspaceRequest as api } from './workspace.js'
+import { ACTION_FORMS, createActionTools } from './action-tools.js'
 import './workspace.css'
 
 export default {
@@ -12,6 +13,30 @@ export default {
     const loaded = ref(false), creating = ref(false), newPath = ref('')
     const changes = ref([]), selectedChange = ref(null), diff = ref('')
     const webDraft = ref(''), pages = ref([]), activePage = ref(''), webLoading = ref(false)
+    // TASK-021：只读动作按钮（与模型同目录、同 dispatch 入口）
+    const actionState = reactive({ status: 'idle', enabled: false, items: [], error: null, result: null, running: false })
+    const actionTools = createActionTools(actionState, api)
+    const actionName = ref(''), actionArgs = ref({}), actionJson = ref('{}')
+    const actionForm = computed(() => ACTION_FORMS[actionName.value] || null)
+    const selectAction = name => {
+      actionName.value = name; actionArgs.value = {}; actionJson.value = '{}'
+      actionState.result = null; actionState.error = null
+    }
+    const loadActions = () => run(async () => { await actionTools.load() })
+    const runAction = () => run(async () => {
+      if (!actionName.value) return
+      let args = {}
+      if (actionForm.value) {
+        for (const field of actionForm.value) {
+          const raw = actionArgs.value[field.key]
+          if (raw === undefined || raw === '' || raw === null) continue
+          args[field.key] = field.type === 'number' ? Number(raw) : raw
+        }
+      } else {
+        args = JSON.parse(actionJson.value || '{}')
+      }
+      await actionTools.run(actionName.value, args)
+    })
     const dirty = computed(() => (loaded.value || creating.value) && (content.value !== original.value || creating.value && newPath.value.trim() !== ''))
     const stale = computed(() => loaded.value && changes.value.some(c => c.path === path.value && c.revision !== version.value))
     const filtered = computed(() => entries.value.filter(e => e.name.toLowerCase().includes(filter.value.toLowerCase())))
@@ -113,7 +138,8 @@ export default {
     return { mode, enabled, root, busy, error, notice, folder, entries, next, filter, filtered, breadcrumbs,
       path, content, loaded, creating, newPath, dirty, stale, changes, selectedChange, diff, lines, diffKind,
       webDraft, pages, activePage, page, webLoading, refresh, list, run, openEntry, openFile, create, save, remove,
-      showDiff, resolveChange, openWeb, closePage }
+      showDiff, resolveChange, openWeb, closePage,
+      actionState, actionName, actionArgs, actionJson, actionForm, selectAction, loadActions, runAction }
   },
   template: `
     <section class="workspace" aria-label="文件与网页工作区">
@@ -122,6 +148,7 @@ export default {
         <button type="button" :class="{active: mode === 'files'}" :aria-current="mode === 'files' ? 'page' : null" @click="mode = 'files'">文件</button>
         <button type="button" :class="{active: mode === 'changes'}" :aria-current="mode === 'changes' ? 'page' : null" @click="mode = 'changes'; refresh()">变更 <span v-if="changes.length">{{ changes.length }}</span></button>
         <button type="button" :class="{active: mode === 'web'}" :aria-current="mode === 'web' ? 'page' : null" @click="mode = 'web'">网页</button>
+        <button type="button" :class="{active: mode === 'actions'}" :aria-current="mode === 'actions' ? 'page' : null" @click="mode = 'actions'; loadActions()">动作</button>
       </nav>
       <p v-if="error" class="ws-error" role="alert">{{ error }}</p><p v-if="notice" class="ws-notice" role="status">{{ notice }}</p>
       <div v-if="!enabled && mode !== 'web'" class="ws-empty"><b>连接你的工作目录</b><p>在服务端设置 AGENT_ENABLE_WORKSPACE=1，并用 AGENT_EXEC_CWD 指定工作目录，重启后刷新。</p><small>文件操作仅在指定目录内执行，记忆资料仍在“记忆”面板。</small></div>
@@ -151,6 +178,30 @@ export default {
         <div v-if="pages.length" class="ws-page-tabs"><div v-for="p in pages" :key="p.url" :class="{active: activePage === p.url}"><button @click="activePage = p.url; webDraft = p.url">{{ p.title }}</button><button @click="closePage(p.url)" :aria-label="'关闭 ' + p.title">×</button></div></div>
         <template v-if="page"><div class="ws-browser-note"><span>部分站点禁止嵌入；空白时请在浏览器打开。</span><a :href="page.url" target="_blank" rel="noopener noreferrer">外部打开 ↗</a></div><iframe :key="page.url" :src="page.url" :title="'网页预览：' + page.title" sandbox="allow-scripts allow-forms allow-popups" referrerpolicy="no-referrer" @load="webLoading = false"></iframe></template>
         <div v-else class="ws-empty"><span class="ws-empty-icon">◎</span><b>把网页放在对话旁边</b><p>输入网页地址，或点击回答中的网页链接。<br />最多保留 8 个页面标签。</p></div>
+      </div>
+      <div v-else-if="mode === 'actions'" class="ws-actions">
+        <p class="ws-muted">只读动作与模型共用同一目录、同一执行入口（TASK-021）。</p>
+        <div v-if="!actionState.enabled" class="ws-empty"><b>工具未开启</b><p>在服务端设置 AGENT_ENABLE_TOOLS=1 后刷新。</p></div>
+        <template v-else>
+          <div class="ws-action-list" role="list">
+            <button v-for="a in actionState.items" :key="a.name" :data-testid="'action-btn-' + a.name" :class="{selected: actionName === a.name}" :disabled="busy" @click="selectAction(a.name)">{{ a.name }}</button>
+            <p v-if="actionState.status === 'ready' && !actionState.items.length" class="ws-muted">当前没有可调用的只读动作</p>
+          </div>
+          <p v-if="actionState.error" class="ws-error" role="alert">{{ actionState.error }}</p>
+          <div v-if="actionName" class="ws-action-form">
+            <b data-testid="action-selected">{{ actionName }}</b>
+            <template v-if="actionForm">
+              <label v-for="f in actionForm" :key="f.key" class="ws-action-field">
+                <span>{{ f.label }}<i v-if="f.required">*</i></span>
+                <input v-if="f.type === 'checkbox'" type="checkbox" v-model="actionArgs[f.key]" :data-testid="'action-arg-' + f.key" />
+                <input v-else :type="f.type === 'number' ? 'number' : 'text'" v-model="actionArgs[f.key]" :placeholder="f.placeholder" :data-testid="'action-arg-' + f.key" />
+              </label>
+            </template>
+            <textarea v-else v-model="actionJson" rows="4" aria-label="动作参数 JSON" data-testid="action-args-json"></textarea>
+            <button @click="runAction" :disabled="busy || actionState.running" data-testid="action-run">执行动作</button>
+          </div>
+          <pre v-if="actionState.result" class="ws-action-result" data-testid="action-result">{{ actionState.result.content }}</pre>
+        </template>
       </div>
     </section>
   `,

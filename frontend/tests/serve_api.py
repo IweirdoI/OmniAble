@@ -22,6 +22,10 @@ out = Path(tempfile.mkdtemp(prefix='frontend-ingestion-', dir=ROOT / 'tmp'))
 os.environ['OS_AGENT_SESSIONS_DB'] = str(out / 'sessions.db')
 os.environ['OS_AGENT_RUNS_DB'] = str(out / 'runs.db')
 os.environ['OS_AGENT_TASKS_DB'] = str(out / 'tasks.db')
+# TASK-021 browser evidence: read-only action buttons share the model catalog.
+os.environ['AGENT_ENABLE_WORKSPACE'] = '1'
+os.environ['AGENT_ENABLE_TOOLS'] = '1'
+os.environ['AGENT_EXEC_CWD'] = str(out)
 # The three suites share one loopback IP and burst above the production
 # limit. Rate limiting is covered separately by the API tests.
 os.environ['API_RATE_LIMIT_MAX'] = '1000'
@@ -64,8 +68,11 @@ class SyntheticModel:
 # MemoryAgent resolves ChatModel from src.agent.service at request time.
 import api.server as server
 import src.agent.service as service
+import api.workspace as workspace_api
 
 server.ChatModel = SyntheticModel
 service.ChatModel = SyntheticModel
+# 浏览器动作套件模拟“已验证宿主”；生产依赖不放宽，缺凭据仍必须 401。
+server.app.dependency_overrides[workspace_api.require_action_host] = lambda: None
 
 uvicorn.run(app, host='127.0.0.1', port=18086, log_level='warning')
