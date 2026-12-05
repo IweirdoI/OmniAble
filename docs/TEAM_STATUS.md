@@ -36,7 +36,7 @@
 | TASK-028 | [P1] 实现普通话离线语音操控与可打断反馈 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/36 | 20261204-171105 |
 | TASK-029 | [P1] 录制一次操作并生成可编辑的参数化流程 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/37 | 20261201-195058 |
 | TASK-030 | [P1] 按模板批量录入并核对每行提交结果 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/38 | 20261201-195100 |
-| TASK-031 | [P1] 实现本地定时任务与错过执行的处理 | 待审查 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/39 | 20261204-190755 |
+| TASK-031 | [P1] 实现本地定时任务与错过执行的处理 | 已完成 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/39 | 20261205-160511 |
 | TASK-032 | [P2] 实现只读代码解析插件与可追溯依赖图 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/40 | 20261201-195111 |
 | TASK-033 | [P2] 把 AI 代码解释与依赖图联动到源码 | 待审查 | 123456s-ai | https://github.com/IweirdoI/mokoa-windows/issues/41 | 20261201-195114 |
 | TASK-034 | [P1] 划清流程和插件数据与长期记忆的保留边界 | 已完成 | HXFhappiness | https://github.com/IweirdoI/mokoa-windows/issues/42 | 20261125-091133 |
