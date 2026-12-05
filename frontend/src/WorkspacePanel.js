@@ -1,10 +1,12 @@
 import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { diffKind, normalizeWebUrl, workspaceRequest as api } from './workspace.js'
 import { ACTION_FORMS, createActionTools } from './action-tools.js'
+import { requestApi } from './ingestion.js'
+import { createScheduler, OUTCOME_LABELS, OUTCOME_TONES, SCHEDULE_LABELS, scheduleSummary } from './scheduler.js'
 import './workspace.css'
 
 export default {
-  props: { target: Object, refreshKey: Number, visible: Boolean },
+  props: { target: Object, refreshKey: Number, visible: Boolean, user: String },
   setup(props) {
     const mode = ref('files'), enabled = ref(false), root = ref('工作区')
     const busy = ref(false), error = ref(''), notice = ref('')
@@ -37,6 +39,44 @@ export default {
       }
       await actionTools.run(actionName.value, args)
     })
+    // TASK-031：调度历史、待确认触发与无人值守授权（工作台入口）。
+    const schedulerState = reactive({
+      status: 'idle', tasks: [], selectedId: '', history: [], historyStatus: 'idle',
+      historyError: null, preview: null, previewStatus: 'idle', previewError: null,
+      authorizations: [], error: null, notice: '', busy: false,
+    })
+    const scheduler = createScheduler(
+      schedulerState, (path, options) => requestApi(path, options), () => props.user)
+    const selectedTask = computed(() =>
+      schedulerState.tasks.find(task => task.id === schedulerState.selectedId) || null)
+    const taskAuthorization = computed(() =>
+      schedulerState.authorizations.find(item => item.action === selectedTask.value?.action) || null)
+    const schedulerError = computed(() => schedulerState.error || schedulerState.historyError)
+    const loadScheduler = async () => {
+      await scheduler.load()
+      if (schedulerState.tasks.length && !schedulerState.selectedId) {
+        await scheduler.select(schedulerState.tasks[0].id)
+      } else if (schedulerState.selectedId) {
+        await scheduler.loadHistory(schedulerState.selectedId)
+        await scheduler.loadPreview(schedulerState.selectedId)
+      }
+    }
+    const openScheduled = taskId => scheduler.select(taskId)
+    const confirmFire = fireKey => scheduler.confirm(fireKey)
+    const toggleAuthorization = () => {
+      if (!selectedTask.value) return
+      const granted = !(taskAuthorization.value?.granted)
+      return scheduler.setAuthorization(selectedTask.value.action, granted)
+    }
+    const toggleScheduledTask = () => {
+      if (!selectedTask.value) return
+      return scheduler.setEnabled(selectedTask.value.id, !selectedTask.value.enabled)
+    }
+    const removeScheduledTask = () => {
+      if (!selectedTask.value) return
+      if (!window.confirm('删除这个定时任务及其历史？')) return
+      return scheduler.remove(selectedTask.value.id)
+    }
     const dirty = computed(() => (loaded.value || creating.value) && (content.value !== original.value || creating.value && newPath.value.trim() !== ''))
     const stale = computed(() => loaded.value && changes.value.some(c => c.path === path.value && c.revision !== version.value))
     const filtered = computed(() => entries.value.filter(e => e.name.toLowerCase().includes(filter.value.toLowerCase())))
@@ -135,11 +175,18 @@ export default {
     })
     watch(() => props.refreshKey, () => { if (enabled.value) run(async () => { await list(); await refreshChanges() }) })
     watch(() => props.visible, value => { if (value) refresh() })
+    watch(() => props.user, () => {
+      scheduler.reset()
+      if (mode.value === 'scheduler') loadScheduler()
+    })
     return { mode, enabled, root, busy, error, notice, folder, entries, next, filter, filtered, breadcrumbs,
       path, content, loaded, creating, newPath, dirty, stale, changes, selectedChange, diff, lines, diffKind,
       webDraft, pages, activePage, page, webLoading, refresh, list, run, openEntry, openFile, create, save, remove,
       showDiff, resolveChange, openWeb, closePage,
-      actionState, actionName, actionArgs, actionJson, actionForm, selectAction, loadActions, runAction }
+      actionState, actionName, actionArgs, actionJson, actionForm, selectAction, loadActions, runAction,
+      schedulerState, selectedTask, taskAuthorization, schedulerError, loadScheduler, openScheduled,
+      confirmFire, toggleAuthorization, toggleScheduledTask, removeScheduledTask,
+      OUTCOME_LABELS, OUTCOME_TONES, SCHEDULE_LABELS, scheduleSummary }
   },
   template: `
     <section class="workspace" aria-label="文件与网页工作区">
@@ -149,9 +196,10 @@ export default {
         <button type="button" :class="{active: mode === 'changes'}" :aria-current="mode === 'changes' ? 'page' : null" @click="mode = 'changes'; refresh()">变更 <span v-if="changes.length">{{ changes.length }}</span></button>
         <button type="button" :class="{active: mode === 'web'}" :aria-current="mode === 'web' ? 'page' : null" @click="mode = 'web'">网页</button>
         <button type="button" :class="{active: mode === 'actions'}" :aria-current="mode === 'actions' ? 'page' : null" @click="mode = 'actions'; loadActions()">动作</button>
+        <button type="button" :class="{active: mode === 'scheduler'}" :aria-current="mode === 'scheduler' ? 'page' : null" @click="mode = 'scheduler'; loadScheduler()">调度</button>
       </nav>
       <p v-if="error" class="ws-error" role="alert">{{ error }}</p><p v-if="notice" class="ws-notice" role="status">{{ notice }}</p>
-      <div v-if="!enabled && mode !== 'web'" class="ws-empty"><b>连接你的工作目录</b><p>在服务端设置 AGENT_ENABLE_WORKSPACE=1，并用 AGENT_EXEC_CWD 指定工作目录，重启后刷新。</p><small>文件操作仅在指定目录内执行，记忆资料仍在“记忆”面板。</small></div>
+      <div v-if="!enabled && mode !== 'web' && mode !== 'actions' && mode !== 'scheduler'" class="ws-empty"><b>连接你的工作目录</b><p>在服务端设置 AGENT_ENABLE_WORKSPACE=1，并用 AGENT_EXEC_CWD 指定工作目录，重启后刷新。</p><small>文件操作仅在指定目录内执行，记忆资料仍在“记忆”面板。</small></div>
       <div v-else-if="mode === 'files'" class="ws-files">
         <div class="ws-tree">
           <div class="ws-breadcrumbs"><button v-for="b in breadcrumbs" :key="b.path" @click="run(() => list(b.path))" :disabled="busy">{{ b.label }} /</button></div>
@@ -202,6 +250,57 @@ export default {
           </div>
           <pre v-if="actionState.result" class="ws-action-result" data-testid="action-result">{{ actionState.result.content }}</pre>
         </template>
+      </div>
+      <div v-else-if="mode === 'scheduler'" class="ws-scheduler" data-testid="scheduler-panel">
+        <div class="ws-scheduler-list">
+          <div class="ws-scheduler-head"><b>定时任务</b><span>{{ schedulerState.tasks.length }} 个</span></div>
+          <p v-if="schedulerState.error" class="ws-error" role="alert">{{ schedulerState.error }}</p>
+          <p v-if="schedulerState.notice" class="ws-notice" role="status">{{ schedulerState.notice }}</p>
+          <button v-for="task in schedulerState.tasks" :key="task.id" class="ws-sched-task" :class="{selected: schedulerState.selectedId === task.id}" :data-testid="'sched-task-' + task.id" @click="openScheduled(task.id)">
+            <b>{{ task.action }}</b>
+            <small>{{ SCHEDULE_LABELS[task.schedule_kind] || task.schedule_kind }} · {{ scheduleSummary(task) }}</small>
+            <span :class="task.enabled ? 'ok' : 'muted'">{{ task.enabled ? '启用' : '已暂停' }}</span>
+          </button>
+          <div v-if="schedulerState.status === 'ready' && !schedulerState.tasks.length" class="ws-empty"><b>还没有定时任务</b><p>任务可通过 Agent 调度接口创建；这里会显示错过、等待确认和实际结果。</p></div>
+        </div>
+        <div v-if="selectedTask" class="ws-scheduler-detail">
+          <header class="ws-sched-detail-head">
+            <div><span class="section-kicker">任务</span><h3>{{ selectedTask.action }}</h3></div>
+            <div class="ws-sched-tools">
+              <button type="button" data-testid="sched-pause" :disabled="schedulerState.busy" @click="toggleScheduledTask">{{ selectedTask.enabled ? '暂停' : '恢复' }}</button>
+              <button type="button" class="ws-delete" data-testid="sched-delete" :disabled="schedulerState.busy" @click="removeScheduledTask">删除</button>
+            </div>
+          </header>
+          <div class="ws-sched-meta">
+            <span>{{ SCHEDULE_LABELS[selectedTask.schedule_kind] || selectedTask.schedule_kind }}：{{ scheduleSummary(selectedTask) }}</span>
+            <span data-testid="sched-next">下次执行：{{ selectedTask.enabled ? (schedulerState.preview?.next_fire_at || '无后续') : '已暂停' }}</span>
+            <span v-if="schedulerState.previewError" class="ws-error" role="alert">{{ schedulerState.previewError }}</span>
+            <span v-if="selectedTask.action_version">插件版本 v{{ selectedTask.action_version }} · 触发时复查</span>
+            <span>无人值守：{{ taskAuthorization?.granted ? '已授权' : '未授权' }}
+              <button type="button" class="text-button" data-testid="sched-auth-toggle" :disabled="schedulerState.busy" @click="toggleAuthorization">{{ taskAuthorization?.granted ? '撤销授权' : '授权' }}</button>
+            </span>
+          </div>
+          <h4>触发历史</h4>
+          <p v-if="schedulerState.historyError" class="ws-error" role="alert">{{ schedulerState.historyError }}</p>
+          <p v-if="schedulerState.historyStatus === 'loading'" class="ws-muted">正在读取触发历史…</p>
+          <ol v-if="schedulerState.history.length" class="ws-sched-history">
+            <li v-for="(fire, index) in schedulerState.history" :key="fire.fire_key" :data-testid="'sched-fire-' + index">
+              <span class="ws-sched-outcome" :class="OUTCOME_TONES[fire.outcome] || 'muted'">{{ OUTCOME_LABELS[fire.outcome] || fire.outcome }}</span>
+              <time>{{ fire.fired_at }}</time>
+              <small v-if="fire.detail">{{ fire.detail }}</small>
+              <small v-if="fire.confirmation" class="ws-sched-binding" data-testid="sched-binding">
+                <template v-if="fire.confirmation.kind === 'file'">
+                  <template v-if="fire.confirmation.error">目标未能绑定：{{ fire.confirmation.error }}</template>
+                  <template v-else>目标：{{ fire.confirmation.path }} · {{ fire.confirmation.target_exists ? '版本 ' + fire.confirmation.expected_revision : '文件不存在' }} · {{ fire.confirmation.summary }}</template>
+                </template>
+                <template v-else-if="fire.confirmation.kind === 'command'">命令：{{ fire.confirmation.command }}</template>
+              </small>
+              <button v-if="fire.outcome === 'waiting_confirmation'" type="button" :data-testid="'sched-confirm-' + index" :disabled="schedulerState.busy" @click="confirmFire(fire.fire_key)">确认执行</button>
+            </li>
+          </ol>
+          <div v-else-if="schedulerState.historyStatus === 'ready'" class="ws-empty"><b>还没有触发记录</b><p>到达触发时间后会在这里显示结果；无人确认的变更会停在“等待确认”。</p></div>
+        </div>
+        <div v-else class="ws-empty"><b>选择一个任务</b><p>左侧任务会显示下次执行、触发历史与待确认入口。</p></div>
       </div>
     </section>
   `,

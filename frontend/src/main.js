@@ -1675,7 +1675,7 @@ createApp({
               <RemoteReceptionPractice v-if="robotOpened" :key="'robot-' + user" :active="robotVisible" device-only />
             </div>
             <div id="dock-panel-workspace" class="dock-panel" role="tabpanel" aria-labelledby="dock-tab-workspace" v-show="dock === 'workspace'">
-              <WorkspacePanel :key="'workspace-' + user" :visible="sidebarOpen && dock === 'workspace'" :target="workspaceTarget" :refresh-key="workspaceRefresh" />
+              <WorkspacePanel :key="'workspace-' + user" :visible="sidebarOpen && dock === 'workspace'" :target="workspaceTarget" :refresh-key="workspaceRefresh" :user="user" />
             </div>
             <div id="dock-panel-memory" class="dock-panel memory-shell" role="tabpanel" aria-labelledby="dock-tab-memory" v-show="dock === 'memory'">
               <section class="memory-sync" aria-label="记忆数据同步状态">
