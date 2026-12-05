@@ -675,11 +675,18 @@ def test_confirm_claim_is_atomic_and_rejects_paused_task(store) -> None:
     fire_key = f"{task['id']}@2026-12-04T10:00:00+08:00"
     store.claim_fire(task["id"], fire_key, fired_at="2026-12-04T10:00:00+08:00",
                      outcome="waiting_confirmation")
+    store.set_fire_confirmation(task["id"], fire_key, None, decision_token="tok-claim")
+    assert "decision_token" not in store.get_fire(
+        "u_a", task["id"], fire_key), "历史/查询接口不得回传宿主凭据"
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(
-            lambda _i: store.claim_confirmation("u_a", task["id"], fire_key), range(2)))
+            lambda _i: store.claim_confirmation(
+                "u_a", task["id"], fire_key, decision_token="tok-claim"), range(2)))
     assert results.count(True) == 1 and results.count(False) == 1
+    # 错误凭据不能领取（即使 fire_key/user 正确）
+    assert store.claim_confirmation("u_a", task["id"], fire_key,
+                                    decision_token="wrong") is False
     # 已领取的确认可以被恢复逻辑标为待核对（模拟进程崩溃）
     assert store.mark_stale_confirmations(stale_seconds=0,
                                           now=time.time() + 1) == 1
@@ -691,8 +698,10 @@ def test_confirm_claim_is_atomic_and_rejects_paused_task(store) -> None:
     other_key = f"{other['id']}@2026-12-04T11:00:00+08:00"
     store.claim_fire(other["id"], other_key, fired_at="2026-12-04T11:00:00+08:00",
                      outcome="waiting_confirmation")
+    store.set_fire_confirmation(other["id"], other_key, None, decision_token="tok-paused")
     store.set_enabled("u_a", other["id"], False)
-    assert store.claim_confirmation("u_a", other["id"], other_key) is False
+    assert store.claim_confirmation("u_a", other["id"], other_key,
+                                    decision_token="tok-paused") is False
 
 
 def test_plugin_action_resolves_full_dotted_plugin_id() -> None:
@@ -761,7 +770,8 @@ def test_confirm_endpoint_claims_before_execution(tmp_path, monkeypatch) -> None
                      outcome="waiting_confirmation")
     store.set_fire_confirmation(task["id"], fire_key, {
         "kind": "file", "action": "write_file", "path": "endpoint.txt",
-        "target_exists": False, "expected_revision": None, "summary": "写入 1 字符"})
+        "target_exists": False, "expected_revision": None, "summary": "写入 1 字符"},
+        decision_token="tok-endpoint")
     started = threading.Event()
     release = threading.Event()
     calls: list[str] = []
@@ -779,7 +789,9 @@ def test_confirm_endpoint_claims_before_execution(tmp_path, monkeypatch) -> None
     def invoke():
         try:
             results.append(server.confirm_scheduler_fire(
-                "u_a", task["id"], server.SchedulerConfirmRequest(fire_key=fire_key)))
+                "u_a", task["id"],
+                server.SchedulerConfirmRequest(fire_key=fire_key,
+                                               decision_token="tok-endpoint")))
         except HTTPException as exc:
             errors.append(exc.status_code)
 
@@ -794,4 +806,59 @@ def test_confirm_endpoint_claims_before_execution(tmp_path, monkeypatch) -> None
     assert calls == [fire_key], "同一火次只能执行一次"
     assert len(results) == 1 and errors == [409]
     assert store.get_fire("u_a", task["id"], fire_key)["outcome"] == "executed"
+    store.close()
+
+
+def test_confirm_endpoint_requires_verified_host_and_bound_token(tmp_path, monkeypatch) -> None:
+    """确认入口：未验证宿主 401，错误凭据 403，合法确认只执行一次。"""
+    from fastapi.testclient import TestClient
+    import api.server as server
+    from src.agent.scheduler import TaskStore
+
+    store = TaskStore(tmp_path / "scheduler.db")
+    monkeypatch.setattr(server, "scheduler_store", store)
+    task = store.create_task("u_a", "write_file",
+                             {"path": "host-auth.txt", "content": "x"},
+                             schedule_kind="interval", schedule={"every_seconds": 60})
+    fire_key = f"{task['id']}@2026-12-04T13:00:00+08:00"
+    store.claim_fire(task["id"], fire_key, fired_at="2026-12-04T13:00:00+08:00",
+                     outcome="waiting_confirmation")
+    store.set_fire_confirmation(task["id"], fire_key, {
+        "kind": "file", "action": "write_file", "path": "host-auth.txt",
+        "target_exists": False, "expected_revision": None, "summary": "写入 1 字符"},
+        decision_token="tok-host")
+    calls: list[str] = []
+
+    def fake_runner(_task, key, **_kwargs):
+        calls.append(key)
+        return "executed", "run-1", None
+
+    monkeypatch.setattr(server, "default_runner", fake_runner)
+    monkeypatch.setattr(server, "_API_AUTH_TOKEN", "host-token")
+    path = f"/agent/scheduler/tasks/u_a/{task['id']}"
+    payload = {"fire_key": fire_key, "decision_token": "tok-host"}
+    with TestClient(server.app) as client:
+        # 未携带宿主 API 令牌：领取凭据与提交决定都在依赖处 401。
+        assert client.get(f"{path}/confirmation-token",
+                          params={"fire_key": fire_key}).status_code == 401
+        assert client.post(f"{path}/confirm", json=payload).status_code == 401
+        assert calls == []
+
+        client.headers["Authorization"] = "Bearer host-token"
+        issued = client.get(f"{path}/confirmation-token",
+                            params={"fire_key": fire_key})
+        assert issued.status_code == 200
+        assert issued.json()["decision_token"] == "tok-host"
+        # 已验证宿主但凭据不匹配：403，不领取、不执行。
+        assert client.post(f"{path}/confirm", json={
+            **payload, "decision_token": "wrong"}).status_code == 403
+        assert calls == []
+        # 合法确认执行一次；重复提交拿不到第二次执行。
+        first = client.post(f"{path}/confirm", json=payload)
+        assert first.status_code == 200
+        assert first.json()["outcome"] == "executed"
+        second = client.post(f"{path}/confirm", json=payload)
+        assert second.status_code == 409
+        assert calls == [fire_key]
+        assert store.get_fire("u_a", task["id"], fire_key)["outcome"] == "executed"
     store.close()

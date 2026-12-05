@@ -6,6 +6,7 @@ import asyncio
 import threading
 import json
 import os
+import secrets
 import sys
 import time
 from uuid import uuid4
@@ -15,7 +16,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, Query, Request, UploadFile, HTTPException
+from fastapi import FastAPI, File, Form, Depends, Query, Request, UploadFile, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
@@ -128,6 +129,7 @@ class SchedulerAuthorizationRequest(BaseModel):
 
 class SchedulerConfirmRequest(BaseModel):
     fire_key: str = Field(min_length=1, max_length=200)
+    decision_token: str = Field(min_length=1, max_length=128)
 
 
 class ConfirmationDecision(BaseModel):
@@ -140,7 +142,7 @@ class ConfirmationDecision(BaseModel):
 app = FastAPI(title="OmniAble API", version="0.3.0")
 app.include_router(create_agentarts_router(agentarts_runtime))
 
-from api.workspace import router as workspace_router
+from api.workspace import require_action_host, router as workspace_router
 from src.agent.workspace import WorkspaceError
 
 app.include_router(workspace_router)
@@ -600,13 +602,40 @@ def scheduler_task_history(
             "history": scheduler_store.fire_history(user_id, task_id, limit=limit)}
 
 
-@app.post("/agent/scheduler/tasks/{user_id}/{task_id}/confirm")
+@app.get("/agent/scheduler/tasks/{user_id}/{task_id}/confirmation-token",
+         dependencies=[Depends(require_action_host)])
+def scheduler_confirmation_token(
+    user_id: str,
+    task_id: str,
+    fire_key: str = Query(min_length=1, max_length=200),
+) -> dict[str, Any]:
+    """向已验证的宿主下发某一等待触发的一次性决定凭据（TASK-020 语义）。
+
+    凭据不出现在触发历史中；未配置/未通过宿主 API 令牌的调用方在上面的
+    依赖处直接 401，无法仅凭 user/task/fire_key 代投确认。
+    """
+    task = scheduler_store.get_task(user_id, task_id)
+    fire = scheduler_store.get_fire(user_id, task_id, fire_key)
+    if task is None or fire is None:
+        raise HTTPException(status_code=404, detail="task or fire not found")
+    if not task["enabled"]:
+        raise HTTPException(status_code=409, detail="任务已暂停，不能确认旧触发")
+    if fire["outcome"] != "waiting_confirmation":
+        raise HTTPException(status_code=409, detail="该触发不在待确认状态")
+    token = scheduler_store.get_confirmation_token(user_id, task_id, fire_key)
+    if not token:
+        raise HTTPException(status_code=409, detail="该触发缺少确认凭据，不能执行")
+    return {"task_id": task_id, "fire_key": fire_key, "decision_token": token}
+
+
+@app.post("/agent/scheduler/tasks/{user_id}/{task_id}/confirm",
+          dependencies=[Depends(require_action_host)])
 def confirm_scheduler_fire(user_id: str, task_id: str,
                            req: SchedulerConfirmRequest) -> dict[str, Any]:
-    """待确认入口：用户在场确认一次 waiting_confirmation 触发。
+    """待确认入口：已验证宿主 + 本触发的一次性凭据才能确认执行。
 
-    确认即人工授权本次执行：重查动作可用性、授权和插件版本后执行一次；
-    失败/版本变化如实落历史，不伪造成功。
+    确认即人工授权本次执行：先校验宿主 API 令牌（依赖）与 fire 绑定的
+    decision_token，再原子领取；并发/重放只有一个请求能进入执行。
     """
     task = scheduler_store.get_task(user_id, task_id)
     fire = scheduler_store.get_fire(user_id, task_id, req.fire_key)
@@ -616,8 +645,14 @@ def confirm_scheduler_fire(user_id: str, task_id: str,
         raise HTTPException(status_code=409, detail="任务已暂停，不能确认旧触发")
     if fire["outcome"] != "waiting_confirmation":
         raise HTTPException(status_code=409, detail="该触发不在待确认状态")
+    stored_token = scheduler_store.get_confirmation_token(user_id, task_id, req.fire_key)
+    if (not stored_token
+            or not secrets.compare_digest(stored_token.encode("utf-8"),
+                                          req.decision_token.encode("utf-8"))):
+        raise HTTPException(status_code=403, detail="确认凭据无效，未执行本次触发")
     # 执行前原子领取：并发确认只有一个进入执行，回执不会被后到请求覆盖。
-    if not scheduler_store.claim_confirmation(user_id, task_id, req.fire_key):
+    if not scheduler_store.claim_confirmation(
+            user_id, task_id, req.fire_key, decision_token=req.decision_token):
         raise HTTPException(status_code=409, detail="该触发已在确认执行或状态已变化")
     try:
         outcome, run_id, detail = default_runner(

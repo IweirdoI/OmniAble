@@ -81,12 +81,15 @@ test('select loads the history and preview; an older history response is discard
   assert.equal(s.previewStatus, 'ready')
 })
 
-test('confirm posts the fire key and refreshes history and tasks', async () => {
+test('confirm obtains the host token then posts the decision', async () => {
   const s = state()
   s.selectedId = 't1'
   const calls = []
   const scheduler = createScheduler(s, async (path, options = {}) => {
     calls.push([path, options.method || 'GET', options.body])
+    if (path.includes('/confirmation-token?')) {
+      return { fire_key: 't1@2026-12-04T10:00:00+08:00', decision_token: 'tok-1' }
+    }
     if (path.endsWith('/confirm')) {
       return { outcome: 'executed', run_id: 'run-9', detail: null }
     }
@@ -95,13 +98,34 @@ test('confirm posts the fire key and refreshes history and tasks', async () => {
     return { tasks: [task('t1')] }
   }, () => 'alice')
   assert.equal(await scheduler.confirm('t1@2026-12-04T10:00:00+08:00'), true)
-  assert.deepEqual(calls[0], [
-    '/agent/scheduler/tasks/alice/t1/confirm', 'POST',
-    JSON.stringify({ fire_key: 't1@2026-12-04T10:00:00+08:00' }),
+  assert.deepEqual(calls.slice(0, 2), [
+    ['/agent/scheduler/tasks/alice/t1/confirmation-token?fire_key='
+      + encodeURIComponent('t1@2026-12-04T10:00:00+08:00'), 'GET', undefined],
+    ['/agent/scheduler/tasks/alice/t1/confirm', 'POST',
+      JSON.stringify({ fire_key: 't1@2026-12-04T10:00:00+08:00',
+        decision_token: 'tok-1' })],
   ])
   assert.equal(s.notice, `已确认：${OUTCOME_LABELS.executed}`)
   assert.equal(s.busy, false)
   assert.equal(s.history[0].outcome, 'executed')
+})
+
+test('confirm never posts a decision when the host token is refused', async () => {
+  const s = state()
+  s.selectedId = 't1'
+  const calls = []
+  const scheduler = createScheduler(s, async (path) => {
+    calls.push(path)
+    if (path.includes('/confirmation-token?')) throw new Error('宿主凭据无效')
+    throw new Error(`unexpected request: ${path}`)
+  }, () => 'alice')
+  assert.equal(await scheduler.confirm('t1@2026-12-04T10:00:00+08:00'), false)
+  assert.deepEqual(calls, [
+    `/agent/scheduler/tasks/alice/t1/confirmation-token?fire_key=${
+      encodeURIComponent('t1@2026-12-04T10:00:00+08:00')}`,
+  ])
+  assert.equal(s.error, '宿主凭据无效')
+  assert.equal(s.busy, false)
 })
 
 test('revoking authorization pauses tasks and reports the count', async () => {

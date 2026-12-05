@@ -27,6 +27,8 @@ import sys
 import threading
 import uuid
 import zipfile
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -40,6 +42,22 @@ DEFAULT_PLUGINS_DIR = "data/plugins"
 DEFAULT_TIMEOUT = 10.0
 MAX_OUTPUT_BYTES = 64 * 1024
 EXECUTION_UNAVAILABLE = "当前宿主尚未通过插件运行隔离验收，插件执行已关闭。"
+
+# 调度器在“检查版本”与“执行动作”之间不能持有宿主锁；把任务绑定的
+# 期望版本放进执行上下文，由 run_action 在最终选包的同一次加锁读取中
+# 复核，避免检查后恰好升级而执行新版本（TOCTOU）。
+_EXPECTED_PLUGIN_VERSION: ContextVar[str | None] = ContextVar(
+    "expected_plugin_version", default=None)
+
+
+@contextmanager
+def plugin_version_scope(version: str | None):
+    """限定本次动作执行允许的插件版本；None 表示不额外绑定。"""
+    token = _EXPECTED_PLUGIN_VERSION.set(version or None)
+    try:
+        yield
+    finally:
+        _EXPECTED_PLUGIN_VERSION.reset(token)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS installed (
@@ -671,7 +689,9 @@ class PluginHost:
 
     def _make_executor(self, plugin_id: str, action_id: str):
         def execute(**kwargs) -> tuple[bool, str]:
-            return self.run_action(plugin_id, action_id, kwargs)
+            return self.run_action(
+                plugin_id, action_id, kwargs,
+                expected_version=_EXPECTED_PLUGIN_VERSION.get())
         return execute
 
     # -- 受限执行（子进程隔离） -----------------------------------------------
@@ -806,21 +826,32 @@ class PluginHost:
         return _ast.unparse(_ast.Module(body=tree.body, type_ignores=[]))
 
     def run_action(self, plugin_id: str, action_id: str, args: dict[str, Any], *,
-                   timeout: float | None = None) -> tuple[bool, str]:
+                   timeout: float | None = None,
+                   expected_version: str | None = None) -> tuple[bool, str]:
         """在独立子进程中执行插件动作；超时/崩溃只终止插件。
+
+        `expected_version` 用于调度器等“先检查、后执行”的入口：版本
+        复核与插件目录选取在同一个锁内完成，升级恰好插在检查之后时
+        拒绝执行，而不是执行未绑定的新版本。
 
         执行代码由宿主**生成**（_build_restricted_source：剥离 import），
         子进程只执行受限代码——执行时的文件/网络/进程约束由宿主强制。
         """
         if not self._allow_trusted_python:
             return False, EXECUTION_UNAVAILABLE
+        # 版本复核与执行目录选取在同一把锁内完成；检查后恰好升级时，
+        # 这里读到的是新版本并拒绝，不会把新旧版本混用。
         with self._lock:
             row = self._conn.execute(
                 "SELECT * FROM installed WHERE plugin_id=:p",
                 {"p": plugin_id}).fetchone()
-        if row is None or not row["enabled"]:
-            return False, "插件未安装或已停用。"
-        plugin_dir = Path(row["dir"])
+            if row is None or not row["enabled"]:
+                return False, "插件未安装或已停用。"
+            current_version = str(row["version"])
+            if expected_version is not None and current_version != expected_version:
+                return False, (f"插件版本已变更（绑定 {expected_version}→当前"
+                               f" {current_version}），已拒绝执行。")
+            plugin_dir = Path(row["dir"])
         try:
             code = self._build_restricted_source(plugin_dir, action_id)
         except (PluginHostError, OSError) as exc:

@@ -301,6 +301,62 @@ def test_audit_records_all_operations(host, tmp_path) -> None:
     assert {"install", "disable", "upgrade", "rollback"} <= set(ops)
 
 
+def test_run_action_checks_expected_version_at_package_selection(host, tmp_path) -> None:
+    """run_action 在选包时复核绑定版本：检查后升级不得执行新版。"""
+    _install(host, tmp_path, version="1.0.0")
+    name = "com.example.hostfixture"
+    ok, message = host.run_action(name, "echo", {"text": "v1"},
+                                  expected_version="0.9.0")
+    assert ok is False and "版本已变更" in message
+    package2 = _pack(tmp_path, host._test_private, version="1.1.0", name="v2")
+    host.upgrade(package2)
+    ok, message = host.run_action(name, "echo", {"text": "v2"},
+                                  expected_version="1.0.0")
+    assert ok is False and "1.0.0" in message and "1.1.0" in message
+    # 绑定当前版本才执行，确保复核不是一刀切禁死。
+    ok, content = host.run_action(name, "echo", {"text": "v2"},
+                                  expected_version="1.1.0")
+    assert ok is True and content == "v2"
+
+
+def test_scheduler_rejects_upgrade_between_check_and_dispatch(host, tmp_path,
+                                                              monkeypatch) -> None:
+    """并发升级回归：调度检查通过后宿主升级，执行入口拒绝选新版。"""
+    from src.agent import scheduler
+
+    _install(host, tmp_path, version="1.0.0")
+    package2 = _pack(tmp_path, host._test_private, version="1.1.0", name="v2")
+    monkeypatch.setenv("AGENT_ENABLE_TOOLS", "1")
+    monkeypatch.setenv("OS_AGENT_RUNS_DB", str(tmp_path / "runs.db"))
+
+    built: list[str] = []
+    original_build = host._build_restricted_source
+
+    def record_build(plugin_dir, action_id):
+        built.append(str(plugin_dir))
+        return original_build(plugin_dir, action_id)
+
+    monkeypatch.setattr(host, "_build_restricted_source", record_build)
+    original_check = scheduler._plugin_binding_error
+
+    def check_then_upgrade(task, plugin_host):
+        result = original_check(task, plugin_host)
+        assert result == (None, False), "并发场景前提：检查时版本仍一致"
+        plugin_host.upgrade(package2)  # 恰在检查之后、选包之前升级
+        return result
+
+    monkeypatch.setattr(scheduler, "_plugin_binding_error", check_then_upgrade)
+    task = {"id": "race", "user_id": "u_a",
+            "action": "plugin.com.example.hostfixture.echo",
+            "args": {"text": "should-not-run"}, "action_version": "1.0.0"}
+    outcome, run_id, detail = scheduler.default_runner(
+        task, "race-fire", plugin_host=host,
+        authorization_check=lambda _user, _action: True)
+    assert outcome == "needs_review" and run_id
+    assert "调度后变更" in detail
+    assert built == [], "版本不符时不得读取/执行新版插件包"
+
+
 # ---------------------------------------------------------------------------
 # 受限执行：越界/联网/进程被阻止；超时/崩溃隔离
 # ---------------------------------------------------------------------------

@@ -142,9 +142,15 @@ export function createScheduler(state, request, getUser = () => '') {
     state.error = null
     state.notice = ''
     try {
-      const data = await request(
-        `/agent/scheduler/tasks/${encodeURIComponent(userId)}/${encodeURIComponent(state.selectedId)}/confirm`,
-        { method: 'POST', body: JSON.stringify({ fire_key: fireKey }) })
+      // 高影响确认由可信宿主完成：先领取本触发的一次性凭据，再随
+      // 决定提交（TASK-020 语义）；未验证的调用方在第一步即被拒绝。
+      const base = `/agent/scheduler/tasks/${encodeURIComponent(userId)}/${encodeURIComponent(state.selectedId)}`
+      const tokenData = await request(
+        `${base}/confirmation-token?fire_key=${encodeURIComponent(fireKey)}`)
+      const data = await request(`${base}/confirm`,
+        { method: 'POST', body: JSON.stringify({
+          fire_key: fireKey, decision_token: tokenData.decision_token,
+        }) })
       if (version !== mutationVersion) return false
       state.notice = `已确认：${OUTCOME_LABELS[data.outcome] || data.outcome}`
       await loadHistory(state.selectedId)

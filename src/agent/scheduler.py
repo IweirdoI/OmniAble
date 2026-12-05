@@ -29,6 +29,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import sqlite3
 import threading
 import time
@@ -82,6 +83,7 @@ CREATE TABLE IF NOT EXISTS fire_log (
     detail TEXT,
     confirmation_json TEXT,
     confirming_at TEXT,
+    decision_token TEXT,
     PRIMARY KEY (task_id, fire_key)
 );
 CREATE TABLE IF NOT EXISTS authorizations (
@@ -313,30 +315,53 @@ class TaskStore:
             return cur.rowcount > 0
 
     def set_fire_confirmation(self, task_id: str, fire_key: str,
-                              confirmation: dict[str, Any] | None) -> bool:
-        """登记触发时绑定的确认目标/版本（文件动作）。"""
+                              confirmation: dict[str, Any] | None, *,
+                              decision_token: str | None = None) -> bool:
+        """登记触发时绑定的确认目标/版本与一次性宿主凭据。
+
+        凭据只保存在 fire_log，历史接口不返回；可信宿主在确认前单独领取。
+        """
         with self._lock, self._conn:
             cur = self._conn.execute(
-                "UPDATE fire_log SET confirmation_json=:c"
+                "UPDATE fire_log SET confirmation_json=:c,"
+                " decision_token=COALESCE(:tok, decision_token)"
                 " WHERE task_id=:t AND fire_key=:k",
                 {"c": json.dumps(confirmation, ensure_ascii=False) if confirmation else None,
-                 "t": task_id, "k": fire_key})
+                 "tok": decision_token, "t": task_id, "k": fire_key})
             return cur.rowcount > 0
 
+    def get_confirmation_token(self, user_id: str, task_id: str,
+                               fire_key: str) -> str | None:
+        """仅对仍待确认且任务启用的触发返回宿主凭据（不对外展示）。"""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT f.decision_token FROM fire_log f"
+                " JOIN tasks t ON t.id=f.task_id"
+                " WHERE f.task_id=:t AND f.fire_key=:k AND t.user_id=:u"
+                " AND t.enabled=1 AND f.outcome='waiting_confirmation'",
+                {"t": task_id, "k": fire_key, "u": user_id}).fetchone()
+        if row is None or not row["decision_token"]:
+            return None
+        return str(row["decision_token"])
+
     def claim_confirmation(self, user_id: str, task_id: str, fire_key: str,
-                           *, now: str | None = None) -> bool:
+                           *, decision_token: str, now: str | None = None) -> bool:
         """原子领取一次等待中的确认；并发确认只有一个能进入执行。
 
-        条件包含任务仍启用：暂停后不能用旧确认绕过暂停。
+        条件同时校验一次性宿主凭据与任务仍启用：凭证错误、旧确认或
+        暂停后的确认都不能执行。
         """
         ts = now or datetime.now().astimezone().isoformat(timespec="seconds")
         with self._lock, self._conn:
             cur = self._conn.execute(
                 "UPDATE fire_log SET outcome='confirming', confirming_at=:now,"
-                " detail='确认执行中' WHERE task_id=:t AND fire_key=:k"
+                " detail='确认执行中', decision_token=NULL"
+                " WHERE task_id=:t AND fire_key=:k"
                 " AND outcome='waiting_confirmation'"
+                " AND decision_token=:token"
                 " AND EXISTS (SELECT 1 FROM tasks WHERE id=:t AND user_id=:u AND enabled=1)",
-                {"t": task_id, "k": fire_key, "u": user_id, "now": ts})
+                {"t": task_id, "k": fire_key, "u": user_id, "now": ts,
+                 "token": decision_token})
             return cur.rowcount > 0
 
     def mark_stale_confirmations(self, *, stale_seconds: float = 300,
@@ -477,6 +502,8 @@ class TaskStore:
     @staticmethod
     def _expand_fire(row: sqlite3.Row) -> dict[str, Any]:
         record = dict(row)
+        # 一次性宿主凭据不进入历史接口，避免等待卡片/日志泄漏。
+        record.pop("decision_token", None)
         confirmation = record.pop("confirmation_json", None)
         try:
             record["confirmation"] = json.loads(confirmation) if confirmation else None
@@ -666,7 +693,8 @@ class LocalScheduler:
                         task["id"], fire_key, outcome=outcome, run_id=run_id, detail=detail):
                     if outcome == "waiting_confirmation":
                         self.store.set_fire_confirmation(
-                            task["id"], fire_key, _confirmation_binding(task))
+                            task["id"], fire_key, _confirmation_binding(task),
+                            decision_token=secrets.token_urlsafe(32))
                     results.append({"task_id": task["id"], "fire_key": fire_key,
                                     "outcome": outcome, "run_id": run_id,
                                     "detail": detail, "missed": multiple})
@@ -835,12 +863,17 @@ def default_runner(task: dict[str, Any], fire_key: str, *,
         if not store.mark_running(task["user_id"], run_id):
             return "needs_review", run_id, "运行状态已变化"
         try:
-            ok, _, error = _dispatch(task, confirmation=confirmation, run_id=run_id, fire_key=fire_key)
+            ok, _, error = _dispatch(
+                task, confirmation=confirmation, run_id=run_id,
+                fire_key=fire_key)
         except Exception:  # noqa: BLE001 —— 仅记录稳定错误码，不保存动作正文
             ok, error = False, "scheduler_dispatch_error"
         status = "completed" if ok else "failed"
         if not store.finish_run(task["user_id"], run_id, status, stop_reason=error, steps=[]):
             return "needs_review", run_id, "运行状态已变化"
+        if error == "plugin_version_changed":
+            # 检查后、选包前发生了升级：本次没有执行任何版本，需人工复查。
+            return "needs_review", run_id, "插件版本在调度后变更，已拒绝执行"
         return ("executed" if ok else "failed"), run_id, error
     except Exception as exc:  # noqa: BLE001 —— 调度失败不拖垮循环
         return "failed", run_id, f"触发失败：{type(exc).__name__}"
@@ -903,4 +936,15 @@ def _dispatch(task: dict[str, Any], *, confirmation: dict[str, Any] | None = Non
         web_enabled=os.getenv("AGENT_ENABLE_WEB_TOOL", "0") == "1",
         confirm_file_change=confirm_callback,
     )
-    return dispatch_action(task["action"], task["args"], ctx)
+    # 插件动作把绑定版本带入宿主：run_action 在最终选包的同一次加锁
+    # 读取中复核，检查与执行之间发生升级也不会执行新版。
+    if str(task.get("action") or "").startswith("plugin."):
+        from src.agent.plugin_host import plugin_version_scope
+
+        with plugin_version_scope(task.get("action_version")):
+            ok, content, error = dispatch_action(task["action"], task["args"], ctx)
+    else:
+        ok, content, error = dispatch_action(task["action"], task["args"], ctx)
+    if not ok and "插件版本已变更" in content:
+        return ok, content, "plugin_version_changed"
+    return ok, content, error
